@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase } from "../supabase";
+import { notify } from "../components/FeedbackProvider";
 import type {
   DirectConversationSummary,
   DirectMessage,
@@ -224,7 +225,9 @@ export function useSocialMessages(input: {
         detail.userId
       );
       if (error || !data) {
-        alert(getSocialMessageErrorMessage(error, "无法打开私信会话"));
+        notify(getSocialMessageErrorMessage(error, "无法打开私信会话"), {
+        tone: "error",
+      });
         return;
       }
 

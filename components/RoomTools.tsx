@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import type { Friendship, Log, RoomInvitationOutboxItem } from "../types";
 import { Button, Input, Textarea, cn } from "./UI";
+import { notify } from "./FeedbackProvider";
 import {
   createClue,
   deleteClue,
@@ -64,6 +65,7 @@ export const RoomTools: React.FC<RoomToolsProps> = ({
     setActiveTab,
     clues,
     setClues,
+    clueSyncStatus,
     clueTitle,
     setClueTitle,
     clueBody,
@@ -133,75 +135,130 @@ export const RoomTools: React.FC<RoomToolsProps> = ({
   const handleSendFriendInvite = async () => {
     if (!selectedFriendId) return;
     setInviteBusy(true);
-    const { error } = await createRoomFriendInvitation({
-      roomId,
-      recipientUserId: selectedFriendId,
-      startsAt: getInviteStartsAt(),
-      note: scheduleNote.trim() || null,
-    });
-    setInviteBusy(false);
+    try {
+      const { error } = await createRoomFriendInvitation({
+        roomId,
+        recipientUserId: selectedFriendId,
+        startsAt: getInviteStartsAt(),
+        note: scheduleNote.trim() || null,
+      });
 
-    if (error) {
-      alert(getSocialMessageErrorMessage(error, "发送邀请失败"));
-      return;
+      if (error) {
+        notify(getSocialMessageErrorMessage(error, "发送邀请失败"), {
+          tone: "error",
+        });
+        return;
+      }
+
+      notify("已发送好友邀请", { tone: "success" });
+      await refreshInvitations();
+    } catch (error) {
+      notify(getSocialMessageErrorMessage(error as any, "发送邀请失败"), {
+        tone: "error",
+      });
+    } finally {
+      setInviteBusy(false);
     }
-
-    await refreshInvitations();
   };
 
   const handleCreateLinkInvite = async () => {
     setInviteBusy(true);
-    const { data, error } = await createRoomLinkInvitation({
-      roomId,
-      startsAt: getInviteStartsAt(),
-      note: scheduleNote.trim() || null,
-    });
-    setInviteBusy(false);
+    try {
+      const { data, error } = await createRoomLinkInvitation({
+        roomId,
+        startsAt: getInviteStartsAt(),
+        note: scheduleNote.trim() || null,
+      });
 
-    if (error || !data) {
-      alert(getSocialMessageErrorMessage(error, "生成邀请链接失败"));
-      return;
+      if (error || !data) {
+        notify(getSocialMessageErrorMessage(error, "生成邀请链接失败"), {
+          tone: "error",
+        });
+        return;
+      }
+
+      const url = buildRoomInviteUrl(window.location.origin, data.token);
+      setLatestLinkUrl(url);
+      await navigator.clipboard?.writeText(url).catch(() => undefined);
+      notify("邀请链接已生成并复制", { tone: "success" });
+      await refreshInvitations();
+    } catch (error) {
+      notify(getSocialMessageErrorMessage(error as any, "生成邀请链接失败"), {
+        tone: "error",
+      });
+    } finally {
+      setInviteBusy(false);
     }
-
-    const url = buildRoomInviteUrl(window.location.origin, data.token);
-    setLatestLinkUrl(url);
-    await navigator.clipboard?.writeText(url).catch(() => undefined);
-    await refreshInvitations();
   };
 
   const handleRevokeInvite = async (invitationId: string) => {
     const { error } = await revokeRoomInvitation(invitationId);
     if (error) {
-      alert(getSocialMessageErrorMessage(error, "撤销邀请失败"));
+      notify(getSocialMessageErrorMessage(error, "撤销邀请失败"), {
+        tone: "error",
+      });
       return;
     }
+    notify("已撤销邀请", { tone: "info" });
     await refreshInvitations();
   };
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar px-4 md:px-8 py-6">
       <div className="max-w-6xl mx-auto space-y-5">
-        <div className="flex flex-wrap gap-2">
-          {tabs
-            .filter(
-              (tab) =>
-                tab.id !== "management" || isKP
-            )
-            .map((tab) => (
-              <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap gap-2">
+            {tabs
+              .filter(
+                (tab) =>
+                  tab.id !== "management" || isKP
+              )
+              .map((tab) => (
+                <button
+                  key={tab.id}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={cn(
+                    "inline-flex items-center gap-2 px-3 py-2 rounded-lg border text-sm font-semibold transition-colors",
+                    activeTab === tab.id
+                      ? "bg-dicecho-primary/20 border-dicecho-primary/40 text-white"
+                      : "bg-dicecho-card/70 border-dicecho-border/40 text-dicecho-muted hover:text-white hover:bg-dicecho-raised/70"
+                  )}
+                >
+                  <tab.icon size={16} />
+                  {tab.label}
+                </button>
+              ))}
+          </div>
+          {activeTab === "clues" && (
+            <span
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium",
+                clueSyncStatus === "synced"
+                  ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
+                  : clueSyncStatus === "saving" || clueSyncStatus === "connecting"
+                    ? "border-amber-400/35 bg-amber-500/10 text-amber-200"
+                    : "border-dicecho-border/50 bg-dicecho-card/70 text-dicecho-muted"
+              )}
+            >
+              <span
                 className={cn(
-                  "inline-flex items-center gap-2 px-3 py-2 rounded-lg border text-sm font-semibold transition-colors",
-                  activeTab === tab.id
-                    ? "bg-dicecho-primary/20 border-dicecho-primary/40 text-white"
-                    : "bg-dicecho-card/70 border-dicecho-border/40 text-dicecho-muted hover:text-white hover:bg-dicecho-raised/70"
+                  "h-1.5 w-1.5 rounded-full",
+                  clueSyncStatus === "synced"
+                    ? "bg-emerald-400"
+                    : clueSyncStatus === "saving" || clueSyncStatus === "connecting"
+                      ? "bg-amber-300 animate-pulse"
+                      : "bg-slate-400"
                 )}
-              >
-                <tab.icon size={16} />
-                {tab.label}
-              </button>
-            ))}
+              />
+              {clueSyncStatus === "synced"
+                ? "线索已实时同步"
+                : clueSyncStatus === "saving"
+                  ? "线索同步中..."
+                  : clueSyncStatus === "connecting"
+                    ? "正在连接线索墙..."
+                    : "仅本地缓存"}
+            </span>
+          )}
         </div>
 
         {activeTab === "clues" && (
@@ -299,16 +356,19 @@ export const RoomTools: React.FC<RoomToolsProps> = ({
                           setClues((prev) =>
                             prev.map((item) =>
                               item.id === clue.id
-                                ? linkClueToEvidence(item, {
-                                    id: `evidence-${Date.now()}`,
-                                    type:
-                                      latestPublicLog.type === "image"
-                                        ? "image"
-                                        : "message",
-                                    sourceId: latestPublicLog.id,
-                                    visibility: "public",
-                                    label: `Log ${latestPublicLog.timestamp}`,
-                                  })
+                                ? {
+                                    ...linkClueToEvidence(item, {
+                                      id: `evidence-${Date.now()}`,
+                                      type:
+                                        latestPublicLog.type === "image"
+                                          ? "image"
+                                          : "message",
+                                      sourceId: latestPublicLog.id,
+                                      visibility: "public",
+                                      label: `Log ${latestPublicLog.timestamp}`,
+                                    }),
+                                    updatedAt: nowIso(),
+                                  }
                                 : item
                             )
                           )
@@ -319,13 +379,32 @@ export const RoomTools: React.FC<RoomToolsProps> = ({
                       <Button
                         size="xs"
                         variant="danger"
-                        onClick={() =>
+                        onClick={() => {
                           setClues((prev) =>
                             prev.map((item) =>
                               item.id === clue.id ? deleteClue(item, nowIso()) : item
                             )
-                          )
-                        }
+                          );
+                          notify(`已删除线索「${clue.title}」`, {
+                            tone: "info",
+                            action: {
+                              label: "撤销",
+                              onClick: () => {
+                                setClues((prev) =>
+                                  prev.map((item) =>
+                                    item.id === clue.id
+                                      ? {
+                                          ...item,
+                                          status: "active",
+                                          updatedAt: nowIso(),
+                                        }
+                                      : item
+                                  )
+                                );
+                              },
+                            },
+                          });
+                        }}
                       >
                         删除
                       </Button>

@@ -5,6 +5,7 @@ import {
   getRealtimeReconnectDelayMs,
   isKickMessageForUser,
   mergeFetchedLogs,
+  reconcileIncomingLog,
 } from "./useRoomRealtime";
 import type { Character, Log, ModuleInfo } from "../types";
 
@@ -215,5 +216,29 @@ describe("room realtime adapter", () => {
     expect(getRealtimeReconnectDelayMs(1)).toBe(4000);
     expect(getRealtimeReconnectDelayMs(2)).toBe(8000);
     expect(getRealtimeReconnectDelayMs(10)).toBe(15000);
+  });
+
+  it("reconciles optimistic logs in place by clientMutationId without duplicates", () => {
+    const optimistic: Log = {
+      ...baseLog,
+      id: "optimistic:mut-1",
+      clientMutationId: "mut-1",
+      deliveryStatus: "sending",
+      content: "hello optimistic",
+    };
+    const confirmed: Log = {
+      ...baseLog,
+      id: "server-log-99",
+      clientMutationId: "mut-1",
+      content: "hello optimistic",
+    };
+
+    const reconciled = reconcileIncomingLog([baseLog, optimistic], confirmed);
+    expect(reconciled.length).toBe(2);
+    expect(reconciled[1].id).toBe("server-log-99");
+    expect(reconciled[1].deliveryStatus).toBeUndefined();
+
+    const merged = mergeFetchedLogs([baseLog, optimistic], [baseLog, confirmed]);
+    expect(merged.map((item) => item.id)).toEqual(["log-1", "server-log-99"]);
   });
 });

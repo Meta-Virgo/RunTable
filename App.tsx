@@ -6,21 +6,12 @@ import React, {
 import { LoginModal } from "./components/Login";
 import { Welcome } from "./components/Welcome";
 import { LoadingScreen } from "./components/LoadingScreen";
-import { Button, cn } from "./components/UI";
+import { ErrorBoundary } from "./components/ErrorBoundary";
+import { notify } from "./components/FeedbackProvider";
+import { RoomHeader } from "./components/RoomHeader";
+import { cn } from "./components/UI";
 import "@livekit/components-styles";
-import { Character } from "./types"; // Removed AppData as it might not be used anymore
-import {
-  Columns,
-  Edit2,
-  Map as MapIcon,
-  Menu,
-  MessageSquare,
-  LogOut,
-  Users,
-  Volume2,
-  VolumeX,
-  Wrench,
-} from "lucide-react";
+import { Character } from "./types";
 import {
   CharacterModal,
   ChatArea,
@@ -45,10 +36,7 @@ import {
 import { useLevelSystem } from "./hooks/useLevelSystem";
 import { useAuthProfile } from "./hooks/useAuthProfile";
 import { useGlobalPresence } from "./hooks/useGlobalPresence";
-import {
-  useRoomSessionState,
-  type VoiceConnectionStatus,
-} from "./hooks/useRoomSessionState";
+import { useRoomSessionState } from "./hooks/useRoomSessionState";
 import { useTabletopCommands } from "./hooks/useTabletopCommands";
 import { useRoomCharacterActions } from "./hooks/useRoomCharacterActions";
 import { clearLocalSupabaseSession, signOut } from "./services/auth";
@@ -69,64 +57,6 @@ function readLocalMusicVolume() {
 
   return clampLocalMusicVolume(Number(stored));
 }
-
-const LocalMusicVolumeControl: React.FC<{
-  volume: number;
-  onVolumeChange: (volume: number) => void;
-}> = ({ volume, onVolumeChange }) => {
-  const [isOpen, setIsOpen] = useState(false);
-  const containerRef = React.useRef<HTMLDivElement>(null);
-  const Icon = volume === 0 ? VolumeX : Volume2;
-  const volumePercent = Math.round(volume * 100);
-
-  useEffect(() => {
-    if (!isOpen) return;
-
-    const handlePointerDown = (event: PointerEvent) => {
-      if (!containerRef.current?.contains(event.target as Node)) {
-        setIsOpen(false);
-      }
-    };
-
-    document.addEventListener("pointerdown", handlePointerDown);
-    return () => document.removeEventListener("pointerdown", handlePointerDown);
-  }, [isOpen]);
-
-  return (
-    <div ref={containerRef} className="relative">
-      <button
-        type="button"
-        onClick={() => setIsOpen((open) => !open)}
-        title="本地音量"
-        aria-label="本地音量"
-        aria-expanded={isOpen}
-        className={`flex h-9 w-9 items-center justify-center rounded-lg border transition-colors ${
-          isOpen
-            ? "border-dicecho-primary/45 bg-dicecho-primary/15 text-white"
-            : "border-transparent text-dicecho-muted hover:border-dicecho-border/45 hover:bg-dicecho-raised/65 hover:text-white"
-        }`}
-      >
-        <Icon size={16} />
-      </button>
-
-      {isOpen && (
-        <div className="absolute right-11 top-1/2 z-40 flex h-9 -translate-y-1/2 items-center px-2">
-          <input
-            type="range"
-            min={0}
-            max={100}
-            value={volumePercent}
-            onChange={(event) =>
-              onVolumeChange(Number(event.target.value) / 100)
-            }
-            aria-label="本地背景音乐音量"
-            className="h-1 w-32 cursor-pointer appearance-none rounded-full bg-dicecho-raised accent-dicecho-primary"
-          />
-        </div>
-      )}
-    </div>
-  );
-};
 
 const App: React.FC = () => {
   // Routing State
@@ -155,7 +85,6 @@ const App: React.FC = () => {
     return false;
   });
 
-  const [minLoadingPassed, setMinLoadingPassed] = useState(false); // Ensure loading screen shows for a bit
   const { session, authLoading, userNickname, isVip } = useAuthProfile();
 
   // Level System
@@ -173,6 +102,9 @@ const App: React.FC = () => {
     token,
     voiceConnectionStatus,
     voiceError,
+    voiceMode,
+    voiceMicrophoneEnabled,
+    voiceNotice,
     characters,
     derivedCharacters,
     logs,
@@ -194,6 +126,7 @@ const App: React.FC = () => {
     joinRoomSession,
     leaveCurrentRoom,
     addLog,
+    retryFailedLog,
     deleteCurrentRoom,
     clearCurrentRoomChat,
     deleteCurrentRoomMessage,
@@ -206,6 +139,7 @@ const App: React.FC = () => {
     updateMusicState,
     loadMoreLogs,
     clearRoomSession,
+    retryVoiceMicrophone,
   } = roomSession.actions;
   const {
     replaceCharacters,
@@ -300,14 +234,6 @@ const App: React.FC = () => {
     addLog,
   });
 
-  // Minimum Loading Time
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setMinLoadingPassed(true);
-    }, 2000); // Show loading screen for at least 2 seconds
-    return () => clearTimeout(timer);
-  }, []);
-
   // Session Restoration (URL & Persistence)
   useEffect(() => {
     if (!authLoading && session?.user && !currentRoomId) {
@@ -361,7 +287,7 @@ const App: React.FC = () => {
     });
 
     if (!result.ok && result.message) {
-      alert(result.message);
+      notify(result.message, { tone: "error" });
     }
   };
 
@@ -370,15 +296,22 @@ const App: React.FC = () => {
     setIsGeneratingStory(true);
     setStoryContent("");
 
-    const result = await buildCurrentRoomStory();
-    setStoryContent(result.ok && result.story ? result.story : result.message || "");
-    setIsGeneratingStory(false);
+    try {
+      const result = await buildCurrentRoomStory();
+      setStoryContent(result.ok && result.story ? result.story : result.message || "");
+    } catch (error: any) {
+      const message = error?.message || "生成战报失败，请稍后重试";
+      setStoryContent(message);
+      notify(message, { tone: "error" });
+    } finally {
+      setIsGeneratingStory(false);
+    }
   };
 
   const handleDeleteMessage = async (messageId: string) => {
     const result = await deleteCurrentRoomMessage(messageId);
     if (!result.ok && result.message) {
-      alert(result.message);
+      notify(result.message, { tone: "error" });
     }
   };
 
@@ -386,7 +319,7 @@ const App: React.FC = () => {
   const handleDuplicateCharacter = async (char: Character) => {
     const result = await duplicateCharacter(char);
     if (!result.ok && result.message) {
-      alert(result.message);
+      notify(result.message, { tone: "error" });
     }
   };
 
@@ -396,7 +329,7 @@ const App: React.FC = () => {
       setShowCharModal(false);
       setEditingChar(null);
     } else if (result.message) {
-      alert(result.message);
+      notify(result.message, { tone: "error" });
     }
   };
 
@@ -405,7 +338,7 @@ const App: React.FC = () => {
     if (result.ok) {
       setShowCharModal(false);
     } else if (result.message) {
-      alert(result.message);
+      notify(result.message, { tone: "error" });
     }
   };
 
@@ -414,7 +347,7 @@ const App: React.FC = () => {
     if (result.ok) {
       setShowCharModal(false);
     } else if (result.message) {
-      alert(result.message);
+      notify(result.message, { tone: "error" });
     }
   };
 
@@ -423,7 +356,7 @@ const App: React.FC = () => {
     if (result.ok) {
       setShowCharModal(false);
     } else if (result.message) {
-      alert(result.message);
+      notify(result.message, { tone: "error" });
     }
   };
 
@@ -433,7 +366,7 @@ const App: React.FC = () => {
       setShowStatusModal(false);
       setStatusTargetId(null);
     } else if (result.message) {
-      alert(result.message);
+      notify(result.message, { tone: "error" });
     }
   };
 
@@ -442,14 +375,14 @@ const App: React.FC = () => {
     if (result.ok) {
       setView("main");
     } else if (result.message) {
-      alert(result.message);
+      notify(result.message, { tone: "error" });
     }
   };
 
   const handleClearChat = async () => {
     const result = await clearCurrentRoomChat();
     if (!result.ok && result.message) {
-      alert(result.message);
+      notify(result.message, { tone: "error" });
     }
   };
 
@@ -460,15 +393,18 @@ const App: React.FC = () => {
           name: "未知",
           role: "Unknown",
         };
+  const statusTargetChar = statusTargetId
+    ? characters.find((c) => c.id === statusTargetId) || null
+    : null;
 
   const handleConcludeGame = async (outcomes: Record<string, string>) => {
     const result = await concludeCurrentRoom(outcomes);
     if (result.ok) {
-      alert("结团成功！房间已归档。");
+      notify("结团成功！房间已归档。", { tone: "success" });
       setShowConclusionModal(false);
       setView("main");
     } else if (result.message) {
-      alert(result.message);
+      notify(result.message, { tone: "error" });
     }
   };
 
@@ -508,7 +444,7 @@ const App: React.FC = () => {
     );
   }
 
-  if (authLoading || !minLoadingPassed) {
+  if (authLoading) {
     return <LoadingScreen />;
   }
 
@@ -537,23 +473,6 @@ const App: React.FC = () => {
   }
 
   const currentUserId = session.user.id;
-
-  const voiceStatusText: Record<VoiceConnectionStatus, string> = {
-    idle: "",
-    "requesting-token": "正在检查麦克风并获取语音凭证",
-    connecting: "正在连接语音房间",
-    connected: "语音已连接",
-    disconnected: "语音连接已断开",
-    error: "语音连接失败",
-  };
-
-  const voiceStatusClass =
-    voiceConnectionStatus === "connected"
-      ? "bg-emerald-500"
-      : voiceConnectionStatus === "error" ||
-        voiceConnectionStatus === "disconnected"
-      ? "bg-rose-500"
-      : "bg-amber-400 animate-pulse";
   const isDesktopSplitActive = isSplitSceneMode && view === "main" && !isMobile;
   const shouldRenderSceneView =
     hasOpenedSceneView || view === "scene" || isDesktopSplitActive;
@@ -585,154 +504,40 @@ const App: React.FC = () => {
       />
 
       <main className="flex-1 flex min-h-0 flex-col relative min-w-0">
-        <header className="h-16 shrink-0 pt-safe flex items-center justify-between px-4 md:px-8 border-b border-dicecho-border/40 bg-dicecho-panel/85 backdrop-blur-sm sticky top-0 z-20 shadow-sm">
-          <div className="flex min-w-0 items-center gap-3">
-            <button
-              onClick={() => setSidebarOpen(true)}
-              className="p-2 -ml-2 text-slate-400 hover:text-white md:hidden"
-            >
-              <Menu size={24} />
-            </button>
-            <button
-              type="button"
-              onClick={isKP ? () => setShowModuleModal(true) : undefined}
-              disabled={!isKP}
-              className={`group flex min-w-0 flex-col justify-center rounded-lg px-2 py-1.5 text-left transition-colors ${
-                isKP
-                  ? "cursor-pointer"
-                  : "cursor-default"
-              }`}
-              title={isKP ? "编辑房间信息" : undefined}
-            >
-              <span className="flex min-w-0 items-center gap-2">
-                <h1 className="truncate text-white font-bold text-lg md:text-xl tracking-tight">
-                  {moduleInfo.title || "未命名模组"}
-                </h1>
-                {isKP && (
-                  <Edit2
-                    size={14}
-                    className="shrink-0 text-dicecho-muted opacity-70 transition-colors group-hover:text-dicecho-primary group-hover:opacity-100"
-                  />
-                )}
-              </span>
-              <p className="text-xs text-dicecho-muted truncate max-w-[150px] md:max-w-md mt-1">
-                {moduleInfo.description || "暂无描述"}
-              </p>
-            </button>
-          </div>
-          <div className="hidden xl:flex items-center rounded-lg border border-dicecho-border/55 bg-dicecho-bg/65 p-0.5 text-xs">
-            <button
-              type="button"
-              onClick={() => {
-                setView("main");
-                setIsSplitSceneMode(true);
-                setHasOpenedSceneView(true);
-              }}
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 font-medium transition-colors",
-                isDesktopSplitActive
-                  ? "bg-dicecho-primary text-white"
-                  : "text-dicecho-muted hover:text-white"
-              )}
-            >
-              <Columns size={13} />
-              双栏分屏
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setView("main");
-                setIsSplitSceneMode(false);
-              }}
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 font-medium transition-colors",
-                view === "main" && !isDesktopSplitActive
-                  ? "bg-dicecho-primary text-white"
-                  : "text-dicecho-muted hover:text-white"
-              )}
-            >
-              <MessageSquare size={13} />
-              纯聊天日志
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setIsSplitSceneMode(false);
-                setHasOpenedSceneView(true);
-                setView("scene");
-              }}
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 font-medium transition-colors",
-                view === "scene"
-                  ? "bg-dicecho-primary text-white"
-                  : "text-dicecho-muted hover:text-white"
-              )}
-            >
-              <MapIcon size={13} />
-              战术桌布
-            </button>
-          </div>
-
-          <div className="flex items-center gap-1.5 md:gap-2">
-            <button
-              type="button"
-              onClick={() => setView(view === "setup" ? "main" : "setup")}
-              className={cn(
-                "hidden lg:inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors",
-                view === "setup"
-                  ? "border-dicecho-primary/60 bg-dicecho-primary/20 text-white"
-                  : "border-dicecho-border/55 bg-dicecho-card/60 text-dicecho-muted hover:border-dicecho-primary/45 hover:text-white"
-              )}
-            >
-              <Users size={13} />
-              角色档案
-            </button>
-            <button
-              type="button"
-              onClick={() => setView(view === "tools" ? "main" : "tools")}
-              className={cn(
-                "hidden lg:inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors",
-                view === "tools"
-                  ? "border-dicecho-primary/60 bg-dicecho-primary/20 text-white"
-                  : "border-dicecho-border/55 bg-dicecho-card/60 text-dicecho-muted hover:border-dicecho-primary/45 hover:text-white"
-              )}
-            >
-              <Wrench size={13} />
-              线索与工具
-            </button>
-            {roomType !== "voice" && (
-              <LocalMusicVolumeControl
-                volume={localMusicVolume}
-                onVolumeChange={setLocalMusicVolume}
-              />
-            )}
-            <Button
-              variant="ghost"
-              size={isMobile ? "icon" : "sm"}
-              icon={LogOut}
-              onClick={handleLeaveRoom}
-              title="退出房间"
-            >
-              {!isMobile && "退出房间"}
-            </Button>
-          </div>
-        </header>
-
-        {roomType === "voice" && voiceConnectionStatus !== "idle" && (
-          <div className="shrink-0 px-4 md:px-8 py-2 border-b border-dicecho-border/40 bg-dicecho-card/70">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-              <span className="inline-flex items-center gap-2 font-medium text-slate-200">
-                <span
-                  className={`h-2 w-2 rounded-full ${voiceStatusClass}`}
-                ></span>
-                {voiceStatusText[voiceConnectionStatus]}
-              </span>
-              {voiceError && (
-                <span className="text-rose-300 break-words">{voiceError}</span>
-              )}
-            </div>
-          </div>
-        )}
+        <RoomHeader
+          moduleInfo={moduleInfo}
+          isKP={isKP}
+          isMobile={isMobile}
+          view={view}
+          isDesktopSplitActive={isDesktopSplitActive}
+          roomType={roomType}
+          voiceConnectionStatus={voiceConnectionStatus}
+          voiceMode={voiceMode}
+          voiceNotice={voiceNotice}
+          voiceError={voiceError}
+          localMusicVolume={localMusicVolume}
+          characterCount={derivedCharacters.length}
+          onOpenSidebar={() => setSidebarOpen(true)}
+          onOpenModuleModal={() => setShowModuleModal(true)}
+          onSelectSplitView={() => {
+            setView("main");
+            setIsSplitSceneMode(true);
+            setHasOpenedSceneView(true);
+          }}
+          onSelectChatView={() => {
+            setView("main");
+            setIsSplitSceneMode(false);
+          }}
+          onSelectSceneView={() => {
+            setIsSplitSceneMode(false);
+            setHasOpenedSceneView(true);
+            setView("scene");
+          }}
+          onToggleView={(target) => setView(view === target ? "main" : target)}
+          onLocalMusicVolumeChange={setLocalMusicVolume}
+          onRetryVoiceMicrophone={retryVoiceMicrophone}
+          onLeaveRoom={handleLeaveRoom}
+        />
 
         <div className="relative min-h-0 flex-1 overflow-hidden">
         {view !== "setup" &&
@@ -745,31 +550,28 @@ const App: React.FC = () => {
               isDesktopSplitActive && "xl:right-[44%]"
             )}
           >
-            <ChatArea
-              logs={logs}
-              activeChar={activeChar}
-              activeCharId={activeCharId}
-              characters={derivedCharacters}
-              moduleInfo={moduleInfo}
-              onSend={(text, recipientId, type, quote) =>
-                handleSend(text, recipientId, type, quote)
-              }
-              onRollDice={rollDice}
-              onShowStory={handleShowStory}
-              onDeleteMessage={handleDeleteMessage}
-              onLoadMore={loadMoreLogs}
-              hasMore={hasMoreLogs}
-              isLoading={isLoadingMore}
-              isKP={isKP}
-              kpId={kpId}
-              isVip={isVip}
-            />
-            {roomType === "voice" && token && (
-              <>
-                <RoomAudioRenderer />
-                <StartAudio label="点击开启声音" />
-              </>
-            )}
+            <ErrorBoundary compact scopeName="聊天区">
+              <ChatArea
+                logs={logs}
+                activeChar={activeChar}
+                activeCharId={activeCharId}
+                characters={derivedCharacters}
+                moduleInfo={moduleInfo}
+                onSend={(text, recipientId, type, quote) =>
+                  handleSend(text, recipientId, type, quote)
+                }
+                onRollDice={rollDice}
+                onShowStory={handleShowStory}
+                onDeleteMessage={handleDeleteMessage}
+                onRetryMessage={retryFailedLog}
+                onLoadMore={loadMoreLogs}
+                hasMore={hasMoreLogs}
+                isLoading={isLoadingMore}
+                isKP={isKP}
+                kpId={kpId}
+                isVip={isVip}
+              />
+            </ErrorBoundary>
           </div>
         ) : view === "setup" ? (
           <div className="absolute inset-0 flex min-h-0 flex-col">
@@ -822,34 +624,38 @@ const App: React.FC = () => {
                   : "invisible pointer-events-none z-0 opacity-0"
             )}
           >
-            <RoomSceneView
-              key={currentRoomId}
-              roomId={currentRoomId}
-              isKP={isKP}
-              currentUserId={currentUserId}
-              characters={derivedCharacters}
-              roomMemberItems={roomMemberItems}
-            />
+            <ErrorBoundary compact scopeName="战术桌布">
+              <RoomSceneView
+                key={currentRoomId}
+                roomId={currentRoomId}
+                isKP={isKP}
+                currentUserId={currentUserId}
+                characters={derivedCharacters}
+                roomMemberItems={roomMemberItems}
+              />
+            </ErrorBoundary>
           </div>
         )}
         </div>
 
-        <MusicPlayer
-          url={bgMusicUrl}
-          isKP={isKP}
-          onUpdateUrl={updateMusicUrl}
-          mode={view === "music" ? "sidebar" : "fixed"}
-          className={
-            view === "music" ? "absolute inset-0 z-10 bg-dicecho-panel pt-16" : ""
-          }
-          isMobile={isMobile}
-          isHidden={view !== "music" || roomType === "voice"}
-          globalMute={globalMute}
-          volume={localMusicVolume}
-          syncedIsPlaying={isMusicPlaying}
-          syncedTrackIndex={musicTrackIndex}
-          onUpdateSyncState={updateMusicState}
-        />
+        <ErrorBoundary compact scopeName="背景音乐播放器">
+          <MusicPlayer
+            url={bgMusicUrl}
+            isKP={isKP}
+            onUpdateUrl={updateMusicUrl}
+            mode={view === "music" ? "sidebar" : "fixed"}
+            className={
+              view === "music" ? "absolute inset-0 z-10 bg-dicecho-panel pt-16" : ""
+            }
+            isMobile={isMobile}
+            isHidden={view !== "music" || roomType === "voice"}
+            globalMute={globalMute}
+            volume={localMusicVolume}
+            syncedIsPlaying={isMusicPlaying}
+            syncedTrackIndex={musicTrackIndex}
+            onUpdateSyncState={updateMusicState}
+          />
+        </ErrorBoundary>
       </main>
 
       {/* Modals */}
@@ -871,7 +677,7 @@ const App: React.FC = () => {
           onSave={async (info, password) => {
             const result = await updateModuleSettings(info, password);
             if (result.message) {
-              alert(result.message);
+              notify(result.message, { tone: result.ok ? "info" : "error" });
             }
           }}
           onClose={() => setShowModuleModal(false)}
@@ -896,9 +702,9 @@ const App: React.FC = () => {
         />
       )}
 
-      {showStatusModal && statusTargetId && (
+      {showStatusModal && statusTargetChar && (
         <StatusModal
-          char={characters.find((c) => c.id === statusTargetId)!}
+          char={statusTargetChar}
           onSave={handleUpdateStatus}
           onClose={() => {
             setShowStatusModal(false);
@@ -918,46 +724,56 @@ const App: React.FC = () => {
     </Suspense>
   );
 
-  if (roomType === "voice" && token) {
+  if (roomType === "voice") {
     return (
       <Suspense fallback={<LoadingScreen />}>
-      <LiveKitRoom
-        token={token}
-        serverUrl={import.meta.env.VITE_LIVEKIT_URL}
-        connect={true}
-        options={{
-          disconnectOnPageLeave: false,
-        }}
-        connectOptions={{
-          maxRetries: 5,
-          peerConnectionTimeout: 30_000,
-          websocketTimeout: 30_000,
-        }}
-        audio={{
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        }}
-        video={false}
-        data-lk-theme="default"
-        onConnected={() => {
-          markVoiceConnected();
-        }}
-        onDisconnected={() => {
-          if (isPageHidden) {
-            markVoiceReconnecting();
-            return;
+        <LiveKitRoom
+          token={token || undefined}
+          serverUrl={import.meta.env.VITE_LIVEKIT_URL}
+          connect={Boolean(token)}
+          options={{
+            disconnectOnPageLeave: false,
+          }}
+          connectOptions={{
+            maxRetries: 5,
+            peerConnectionTimeout: 30_000,
+            websocketTimeout: 30_000,
+          }}
+          audio={
+            voiceMicrophoneEnabled
+              ? {
+                  echoCancellation: true,
+                  noiseSuppression: true,
+                  autoGainControl: true,
+                }
+              : false
           }
+          video={false}
+          data-lk-theme="default"
+          onConnected={() => {
+            markVoiceConnected();
+          }}
+          onDisconnected={() => {
+            if (isPageHidden) {
+              markVoiceReconnecting();
+              return;
+            }
 
-          markVoiceDisconnected("语音连接已断开，正在尝试保持当前房间连接。");
-        }}
-        onError={(error) => {
-          console.error("LiveKit Error:", error);
-          markVoiceError(error.message || "语音房间连接异常");
-        }}
-      >
-        {appContent}
-      </LiveKitRoom>
+            markVoiceDisconnected("语音连接已断开，正在尝试保持当前房间连接。");
+          }}
+          onError={(error) => {
+            console.error("LiveKit Error:", error);
+            markVoiceError(error.message || "语音房间连接异常");
+          }}
+        >
+          {appContent}
+          {token && (
+            <>
+              <RoomAudioRenderer />
+              <StartAudio label="点击开启声音" />
+            </>
+          )}
+        </LiveKitRoom>
       </Suspense>
     );
   }

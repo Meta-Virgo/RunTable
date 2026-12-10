@@ -4,6 +4,7 @@ import { fetchProfileDetails } from "../services/profiles";
 import { ChatComposer } from "./chat/ChatComposer";
 import { ChatLogViewport } from "./chat/ChatLogViewport";
 import { ChatUserProfileModal } from "./chat/ChatUserProfileModal";
+import { notify } from "./FeedbackProvider";
 
 interface ChatAreaProps {
   logs: Log[];
@@ -28,6 +29,7 @@ interface ChatAreaProps {
   kpId: string | null;
   isVip: boolean;
   onDeleteMessage: (id: string) => void;
+  onRetryMessage?: (log: Log) => void;
   onLoadMore?: () => void;
   hasMore?: boolean;
   isLoading?: boolean;
@@ -46,6 +48,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   kpId,
   isVip,
   onDeleteMessage,
+  onRetryMessage,
   onLoadMore,
   hasMore = false,
   isLoading = false,
@@ -89,37 +92,29 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   const [isAutoScroll, setIsAutoScroll] = useState(true);
   const [prevScrollHeight, setPrevScrollHeight] = useState(0);
 
-  // Auto scroll to bottom when new logs arrive (if auto scroll is enabled)
   useEffect(() => {
     if (isAutoScroll && logsEndRef.current) {
       logsEndRef.current.scrollIntoView({ behavior: "auto" });
     }
   }, [logs, isAutoScroll]);
 
-  // Handle scroll to load more and manage auto-scroll state
   const handleScroll = () => {
     if (!logsContainerRef.current) return;
 
     const { scrollTop, scrollHeight, clientHeight } = logsContainerRef.current;
-
-    // Check if user is near bottom to enable auto-scroll
     const isNearBottom = scrollHeight - scrollTop - clientHeight < 100;
     setIsAutoScroll(isNearBottom);
 
-    // Check if user is at top to load more
     if (scrollTop < 20 && hasMore && onLoadMore && !isLoading) {
-      // Save current scroll height to maintain position after load
       setPrevScrollHeight(scrollHeight);
       onLoadMore();
     }
   };
 
-  // Restore scroll position after loading more
   useEffect(() => {
     if (logsContainerRef.current && prevScrollHeight > 0 && !isLoading) {
       const newScrollHeight = logsContainerRef.current.scrollHeight;
       const heightDiff = newScrollHeight - prevScrollHeight;
-      // Only adjust if height actually increased (data loaded)
       if (heightDiff > 0) {
         logsContainerRef.current.scrollTop = heightDiff;
         setPrevScrollHeight(0);
@@ -127,23 +122,22 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
     }
   }, [logs, isLoading]);
 
-  useEffect(() => {
-    // logsEndRef.current?.scrollIntoView({ behavior: "auto" }); // Removed in favor of auto-scroll logic
-  }, [logs]);
-
   const openUserProfile = async (userId?: string | null) => {
     if (!userId || profileLoadingUserId) return;
 
     setProfileLoadingUserId(userId);
-    const { data, error } = await fetchProfileDetails(userId);
-    setProfileLoadingUserId(null);
+    try {
+      const { data, error } = await fetchProfileDetails(userId);
 
-    if (error || !data) {
-      alert("用户信息加载失败，请稍后重试");
-      return;
+      if (error || !data) {
+        notify("用户信息加载失败，请稍后重试", { tone: "error" });
+        return;
+      }
+
+      setSelectedProfile(data as Profile);
+    } finally {
+      setProfileLoadingUserId(null);
     }
-
-    setSelectedProfile(data as Profile);
   };
 
   return (
@@ -166,6 +160,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
         onQuoteMessage={setQuoteMessage}
         onClearActiveMessage={() => setActiveMessageId(null)}
         onDeleteMessage={onDeleteMessage}
+        onRetryMessage={onRetryMessage}
       />
 
       <ChatComposer

@@ -6,7 +6,10 @@ export type CheckLevel =
   | "failure";
 
 export function getCheckLevel(roll: number, target: number): CheckLevel {
-  if (roll <= 5) return "critical";
+  if (!Number.isFinite(roll) || !Number.isFinite(target) || roll < 1) {
+    return "failure";
+  }
+  if (roll === 1 || (roll <= 5 && roll <= target)) return "critical";
   if (roll <= Math.floor(target / 5)) return "extreme";
   if (roll <= Math.floor(target / 2)) return "hard";
   if (roll <= target) return "regular";
@@ -41,21 +44,41 @@ export function buildSanChange(input: {
   };
 }
 
+function toPercentileOutcome(tens: number, ones: number) {
+  const normalizedTens = Math.min(9, Math.max(0, Math.floor(tens)));
+  const normalizedOnes = Math.min(9, Math.max(0, Math.floor(ones)));
+  const combined = normalizedTens * 10 + normalizedOnes;
+  return combined === 0 ? 100 : combined;
+}
+
 export function buildBonusPenaltyRoll(input: {
   tensRolls: number[];
   onesRoll: number;
   mode: "bonus" | "penalty";
 }) {
-  const selectedTens =
-    input.mode === "bonus"
-      ? Math.min(...input.tensRolls)
-      : Math.max(...input.tensRolls);
-  const total = selectedTens * 10 + input.onesRoll;
+  const validTens = input.tensRolls.filter((value) => Number.isFinite(value));
+  const candidates = (validTens.length > 0 ? validTens : [0]).map((tens) => ({
+    tens: Math.min(9, Math.max(0, Math.floor(tens))),
+    total: toPercentileOutcome(tens, input.onesRoll),
+  }));
+
+  // Compare actual percentile totals (so 00 + 0 = 100 is treated as worst, not 0!)
+  let chosen = candidates[0];
+  for (let i = 1; i < candidates.length; i += 1) {
+    const candidate = candidates[i];
+    if (
+      input.mode === "bonus"
+        ? candidate.total < chosen.total
+        : candidate.total > chosen.total
+    ) {
+      chosen = candidate;
+    }
+  }
 
   return {
     ...input,
-    selectedTens,
-    total: total === 0 ? 100 : total,
+    selectedTens: chosen.tens,
+    total: chosen.total,
   };
 }
 
@@ -77,20 +100,26 @@ export function buildOpposedCheck(input: {
   };
   const challengerRank = rank[challengerLevel];
   const defenderRank = rank[defenderLevel];
-  const winner =
-    challengerRank > defenderRank
-      ? input.challenger.name
-      : defenderRank > challengerRank
-        ? input.defender.name
-        : input.challenger.target > input.defender.target
-          ? input.challenger.name
-          : input.defender.target > input.challenger.target
-            ? input.defender.name
-            : input.challenger.roll < input.defender.roll
-              ? input.challenger.name
-              : input.defender.roll < input.challenger.roll
-                ? input.defender.name
-                : null;
+
+  let winner: string | null;
+  if (challengerRank === 0 && defenderRank === 0) {
+    // Both failed: neither side wins the opposed roll
+    winner = null;
+  } else if (challengerRank > defenderRank) {
+    winner = input.challenger.name;
+  } else if (defenderRank > challengerRank) {
+    winner = input.defender.name;
+  } else if (input.challenger.target > input.defender.target) {
+    winner = input.challenger.name;
+  } else if (input.defender.target > input.challenger.target) {
+    winner = input.defender.name;
+  } else if (input.challenger.roll < input.defender.roll) {
+    winner = input.challenger.name;
+  } else if (input.defender.roll < input.challenger.roll) {
+    winner = input.defender.name;
+  } else {
+    winner = null;
+  }
 
   return {
     challengerLevel,

@@ -16,6 +16,8 @@ export type VoiceConnectionStatus =
   | "disconnected"
   | "error";
 
+export type VoiceMode = "full" | "listen-only";
+
 export type RoomSessionRoom = Pick<
   Room,
   | "id"
@@ -61,6 +63,9 @@ export interface RoomSessionSnapshot {
   token: string;
   voiceConnectionStatus: VoiceConnectionStatus;
   voiceError: string | null;
+  voiceMode: VoiceMode;
+  voiceMicrophoneEnabled: boolean;
+  voiceNotice: string | null;
   characters: Character[];
   derivedCharacters: Character[];
   logs: Log[];
@@ -99,6 +104,7 @@ export interface RoomSessionActions {
     recipientId?: string | null,
     meta?: Record<string, any>
   ) => Promise<void>;
+  retryFailedLog: (failedLog: Log) => Promise<void>;
   deleteCurrentRoom: () => Promise<RoomSessionActionResult>;
   clearCurrentRoomChat: () => Promise<RoomSessionActionResult>;
   deleteCurrentRoomMessage: (
@@ -120,6 +126,7 @@ export interface RoomSessionActions {
   updateMusicState: (isPlaying: boolean, trackIndex: number) => Promise<void>;
   loadMoreLogs: () => Promise<void>;
   clearRoomSession: () => void;
+  retryVoiceMicrophone: () => void;
 }
 
 export interface RoomSessionLocalUpdates {

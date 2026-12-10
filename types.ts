@@ -141,6 +141,8 @@ export interface Log {
   content: string;
   isMine?: boolean;
   recipientId?: string | null; // New field for private messages
+  clientMutationId?: string;
+  deliveryStatus?: "sending" | "sent" | "failed";
   quote?: {
     id: string;
     content: string;

@@ -16,8 +16,10 @@ import {
 import type { Character, Log, ModuleInfo } from "../../types";
 import { callDeepSeekAI, buildContext } from "../../services/ai";
 import { Button, cn, NumberStepper } from "../UI";
+import { notify } from "../FeedbackProvider";
 import { ChatAiAssistantModal } from "./ChatAiAssistantModal";
 import { canShowAiAssistant } from "./chatComposerModel";
+import { getDotCommandHints } from "./chatCommandHints";
 
 type ChatQuote = {
   id: string;
@@ -110,6 +112,8 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
   const [aiResult, setAiResult] = useState("");
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState("");
+  const [selectedHintIndex, setSelectedHintIndex] = useState(0);
+  const [hintsDismissed, setHintsDismissed] = useState(false);
 
   const diceButtonRef = useRef<HTMLButtonElement>(null);
   const attrButtonRef = useRef<HTMLButtonElement>(null);
@@ -119,6 +123,14 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
   const myChar = characters.find((character) => character.id === activeCharId);
   const canRollCheck = !!myChar;
   const showAiAssistant = canShowAiAssistant({ isKP, isVip });
+  const commandHints = hintsDismissed
+    ? []
+    : getDotCommandHints(inputText, myChar);
+
+  useEffect(() => {
+    setSelectedHintIndex(0);
+    setHintsDismissed(false);
+  }, [inputText]);
 
   const calculateMenuStyles = (
     ref: React.RefObject<HTMLElement>,
@@ -160,7 +172,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
 
   const handleAskAI = async () => {
     if (!isVip) {
-      alert("AI 功能仅限 VIP 用户使用。");
+      notify("AI 功能仅限 VIP 用户使用。", { tone: "warning" });
       return;
     }
     if (!moduleInfo) return;
@@ -193,7 +205,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
     if (!file.type.startsWith("image/")) return;
 
     if (file.size > 2 * 1024 * 1024) {
-      alert("图片大小不能超过 2MB");
+      notify("图片大小不能超过 2MB", { tone: "warning" });
       return;
     }
 
@@ -244,8 +256,40 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
     onMessageSent();
   };
 
+  const applyCommandHint = (insertText: string) => {
+    setInputText(insertText);
+    setSelectedHintIndex(0);
+    textareaRef.current?.focus();
+  };
+
   const handleKeyDown = (event: React.KeyboardEvent) => {
     if (event.nativeEvent.isComposing) return;
+
+    if (commandHints.length > 0) {
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        setSelectedHintIndex((prev) => (prev + 1) % commandHints.length);
+        return;
+      }
+      if (event.key === "ArrowUp") {
+        event.preventDefault();
+        setSelectedHintIndex(
+          (prev) => (prev - 1 + commandHints.length) % commandHints.length
+        );
+        return;
+      }
+      if (event.key === "Tab") {
+        event.preventDefault();
+        const chosen = commandHints[selectedHintIndex] || commandHints[0];
+        if (chosen) applyCommandHint(chosen.insertText);
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setHintsDismissed(true);
+        return;
+      }
+    }
 
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
@@ -305,6 +349,51 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                 </button>
               </div>
             )}
+            {commandHints.length > 0 && (
+              <div
+                role="listbox"
+                aria-label="跑团点命令补全"
+                className="mx-2 mb-1.5 mt-2 rounded-lg border border-dicecho-border/60 bg-dicecho-card/95 p-1.5 shadow-lg backdrop-blur-md animate-fade-in"
+              >
+                <div className="mb-1 flex items-center justify-between px-2 text-[10px] text-dicecho-muted">
+                  <span>跑团点命令（Tab 补全 · Esc 收起）</span>
+                </div>
+                <div className="flex flex-col gap-0.5 max-h-44 overflow-y-auto custom-scrollbar">
+                  {commandHints.map((hint, index) => (
+                    <button
+                      key={hint.id}
+                      type="button"
+                      role="option"
+                      aria-selected={index === selectedHintIndex}
+                      onMouseDown={(event) => {
+                        event.preventDefault();
+                        applyCommandHint(hint.insertText);
+                      }}
+                      className={cn(
+                        "flex items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors",
+                        index === selectedHintIndex
+                          ? "bg-dicecho-primary/25 text-white"
+                          : "text-slate-300 hover:bg-white/5"
+                      )}
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span className="font-mono font-semibold text-dicecho-primary">
+                          {hint.label}
+                        </span>
+                        <span className="truncate text-[11px] text-dicecho-muted">
+                          {hint.description}
+                        </span>
+                      </span>
+                      {hint.badge && (
+                        <span className="shrink-0 rounded bg-dicecho-panel px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+                          {hint.badge}
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
             <textarea
               ref={textareaRef}
               value={inputText}
@@ -312,7 +401,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
               onKeyDown={handleKeyDown}
               onPaste={handlePaste}
               onDrop={handleDrop}
-              placeholder={`以 ${activeChar.name} 的身份发言...`}
+              placeholder={`以 ${activeChar.name} 的身份发言，输入 . 可唤出跑团指令...`}
               rows={1}
               className="w-full bg-transparent border-none text-slate-100 placeholder:text-dicecho-muted/60 focus:outline-none focus:ring-0 resize-none px-4 py-3 min-h-[3rem] max-h-[200px] custom-scrollbar text-sm md:text-base"
             />

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import type { Log } from "../types";
+import { notify } from "../components/FeedbackProvider";
 import {
   clearRoomSessionChat,
   concludeRoomSession,
@@ -271,9 +272,67 @@ export function useRoomSessionState({
         recipientId,
         meta,
         addMessage: remoteAdapters.addLog.addMessage,
+        optimistic: {
+          characters: charactersRef.current,
+          userNickname,
+          onOptimisticAppend: (optimisticLog) => {
+            stateDispatchers.replaceLogs((previous) => {
+              const existingIndex = previous.findIndex(
+                (item) =>
+                  item.clientMutationId &&
+                  item.clientMutationId === optimisticLog.clientMutationId
+              );
+              if (existingIndex >= 0) {
+                const next = [...previous];
+                next[existingIndex] = optimisticLog;
+                return next;
+              }
+              return [...previous, optimisticLog];
+            });
+          },
+          onSendSuccess: (clientMutationId) => {
+            stateDispatchers.replaceLogs((previous) =>
+              previous.map((item) =>
+                item.clientMutationId === clientMutationId &&
+                item.deliveryStatus === "sending"
+                  ? { ...item, deliveryStatus: "sent" }
+                  : item
+              )
+            );
+          },
+          onSendFailure: (clientMutationId, errorMessage) => {
+            stateDispatchers.replaceLogs((previous) =>
+              previous.map((item) =>
+                item.clientMutationId === clientMutationId
+                  ? { ...item, deliveryStatus: "failed" }
+                  : item
+              )
+            );
+            notify(`发送失败: ${errorMessage}`, { tone: "error" });
+          },
+        },
       });
     },
-    [activeCharId, currentRoomId, remoteAdapters, userId]
+    [activeCharId, currentRoomId, remoteAdapters, stateDispatchers, userId, userNickname]
+  );
+
+  const retryFailedLog = useCallback(
+    async (failedLog: Log) => {
+      if (failedLog.deliveryStatus !== "failed") return;
+      await addLog(
+        failedLog.type,
+        failedLog.content,
+        failedLog.charId === "pc" ? "pc" : failedLog.charId,
+        failedLog.recipientId,
+        {
+          ...(failedLog.quote ? { quote: failedLog.quote } : {}),
+          ...(failedLog.clientMutationId
+            ? { clientMutationId: failedLog.clientMutationId }
+            : {}),
+        }
+      );
+    },
+    [addLog]
   );
 
   const deleteCurrentRoom =
@@ -304,6 +363,12 @@ export function useRoomSessionState({
   const deleteCurrentRoomMessage =
     useCallback(
       async (messageId: string): Promise<RoomSessionActionResult> => {
+        if (messageId.startsWith("optimistic:")) {
+          stateDispatchers.replaceLogs((prev) =>
+            removeRoomLogById(prev, messageId)
+          );
+          return { ok: true };
+        }
         const result = await deleteRoomSessionMessage({
           messageId,
           deleteMessage: remoteAdapters.deleteMessage.deleteMessage,
@@ -437,7 +502,7 @@ export function useRoomSessionState({
         updateRoomMusicUrl: remoteAdapters.musicUrl.updateRoomMusicUrl,
       });
       if (!result.ok && result.message) {
-        alert(result.message);
+        notify(result.message, { tone: "error" });
       }
     },
     [currentRoomId, isKP, remoteAdapters]
@@ -454,8 +519,9 @@ export function useRoomSessionState({
       });
 
       if (result.missingMusicSyncSchema && !hasWarnedMusicSchemaRef.current) {
-        alert(
-          "【系统警告】检测到数据库配置未同步，背景音乐同步功能失效。\n请前往 Supabase 后台刷新 Schema Cache (Settings -> API -> Reload schema cache)。"
+        notify(
+          "检测到数据库配置未同步，背景音乐同步功能暂不可用，请在 Supabase 后台刷新 Schema Cache。",
+          { tone: "warning", durationMs: 7000 }
         );
         hasWarnedMusicSchemaRef.current = true;
         return;
@@ -574,6 +640,9 @@ export function useRoomSessionState({
     token: voiceSession.token,
     voiceConnectionStatus: voiceSession.voiceConnectionStatus,
     voiceError: voiceSession.voiceError,
+    voiceMode: voiceSession.voiceMode,
+    voiceMicrophoneEnabled: voiceSession.microphoneEnabled,
+    voiceNotice: voiceSession.voiceNotice,
     characters,
     derivedCharacters,
     logs,
@@ -598,6 +667,7 @@ export function useRoomSessionState({
     joinRoomSession,
     leaveCurrentRoom,
     addLog,
+    retryFailedLog,
     deleteCurrentRoom,
     clearCurrentRoomChat,
     deleteCurrentRoomMessage,
@@ -610,6 +680,7 @@ export function useRoomSessionState({
     updateMusicState,
     loadMoreLogs,
     clearRoomSession,
+    retryVoiceMicrophone: voiceSession.actions.retryMicrophone,
   };
 
   const localUpdates: RoomSessionLocalUpdates = {

@@ -118,8 +118,10 @@ export function extractBlueprintContours(
     let maxY = startTile.y;
     let revealedCount = 0;
 
-    while (queue.length > 0) {
-      const current = queue.shift()!;
+    // Cursor-indexed BFS avoids O(N^2) Array.shift() memory shifting
+    let head = 0;
+    while (head < queue.length) {
+      const current = queue[head++];
       component.push(current);
       if (current.x < minX) minX = current.x;
       if (current.x > maxX) maxX = current.x;

@@ -4,6 +4,7 @@ import { ImagePlus, Loader2, UploadCloud, X } from "lucide-react";
 import { uploadRoomCoverImage } from "../services/imageUploads";
 import { ImageCropDialog } from "./ImageCropDialog";
 import { cn } from "./UI";
+import { notify } from "./FeedbackProvider";
 
 interface CoverImageUploadProps {
   value: string;
@@ -83,7 +84,7 @@ export const CoverImageUpload: React.FC<CoverImageUploadProps> = ({
       onChange(publicUrl);
       closeCropDialog();
     } catch (error: any) {
-      alert(error.message || "封面上传失败");
+      notify(error.message || "封面上传失败", { tone: "error" });
     } finally {
       setUploading(false);
     }

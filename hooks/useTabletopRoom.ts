@@ -29,10 +29,6 @@ import {
   mergeTabletopTokensFromBootstrap,
   normalizeTabletopState,
   projectTabletopStateForViewer,
-  removeTabletopFogRegionLocally,
-  removeTabletopShapeLocally,
-  upsertTabletopFogRegionLocally,
-  upsertTabletopShapeLocally,
   updateTabletopMapTileLocally,
   removeTabletopSceneLocally,
   removeTabletopTokenLocally,
@@ -44,9 +40,16 @@ import {
   encodeTabletopDoc,
   encodeTabletopUpdate,
   getTabletopDocState,
+  removeTabletopDocFogRegion,
+  removeTabletopDocShape,
+  removeTabletopDocToken,
   restoreTabletopDoc,
   setTabletopDocState,
+  upsertTabletopDocFogRegion,
+  upsertTabletopDocShape,
+  upsertTabletopDocToken,
 } from "../services/tabletopYjs";
+import { notify } from "../components/FeedbackProvider";
 import {
   deleteTabletopToken,
   fetchTabletopBootstrap,
@@ -192,7 +195,9 @@ export function useTabletopRoom({
   const clientIdRef = useRef(createClientId());
   const bridgeRef = useRef<SupabaseYBridge | null>(null);
   const publicBridgeRef = useRef<SupabaseYBridge | null>(null);
+  const publicDocRef = useRef<Y.Doc | null>(null);
   const persistTimerRef = useRef<number | null>(null);
+  const hasPendingPersistRef = useRef(false);
   const latestPersistUpdateRef = useRef("");
   const suppressPersistRef = useRef(false);
   const backendAvailableRef = useRef(true);
@@ -208,14 +213,19 @@ export function useTabletopRoom({
   const flushPersistedDoc = useCallback(
     async (targetDoc: Y.Doc, updateBase64 = "") => {
       if (!isKeeper || !backendAvailableRef.current) return;
+      hasPendingPersistRef.current = false;
       const keeperState = getTabletopDocState(targetDoc, roomId);
       const keeperSnapshotBase64 = encodeTabletopDoc(targetDoc);
       const publicState = projectTabletopStateForViewer({
         state: keeperState,
         isKeeper: false,
       });
-      const publicDoc = createTabletopDoc(publicState);
-      const snapshotBase64 = encodeTabletopDoc(publicDoc);
+      if (!publicDocRef.current) {
+        publicDocRef.current = createTabletopDoc(publicState);
+      } else {
+        setTabletopDocState(publicDocRef.current, publicState, "local");
+      }
+      const snapshotBase64 = encodeTabletopDoc(publicDocRef.current);
 
       if (batchPersistAvailableRef.current) {
         const { error } = await persistTabletopUpdateBatch({
@@ -274,6 +284,7 @@ export function useTabletopRoom({
   const schedulePersistedDoc = useCallback(
     (targetDoc: Y.Doc, updateBase64 = "") => {
       if (!isKeeper || !backendAvailableRef.current) return;
+      hasPendingPersistRef.current = true;
       latestPersistUpdateRef.current = updateBase64 || latestPersistUpdateRef.current;
       if (persistTimerRef.current) window.clearTimeout(persistTimerRef.current);
       persistTimerRef.current = window.setTimeout(() => {
@@ -294,11 +305,10 @@ export function useTabletopRoom({
     async (updater: (current: TabletopState) => TabletopState) => {
       const current = getTabletopDocState(doc, roomId);
       const next = normalizeTabletopState(updater(current));
-      setTabletopDocState(doc, next);
+      setTabletopDocState(doc, next, "local");
       setState(isKeeper ? next : projectTabletopStateForViewer({ state: next, isKeeper }));
-      schedulePersistedDoc(doc);
     },
-    [doc, isKeeper, roomId, schedulePersistedDoc]
+    [doc, isKeeper, roomId]
   );
 
   const loadBootstrap = useCallback(async () => {
@@ -343,7 +353,7 @@ export function useTabletopRoom({
         nextState,
         data?.tokens || []
       );
-      setTabletopDocState(nextDoc, nextState);
+      setTabletopDocState(nextDoc, nextState, "bootstrap");
       if (nextState.scenes.length === 0) {
         const fallback = createInitialTabletopScene("调查现场");
         nextState = normalizeTabletopState({
@@ -351,8 +361,10 @@ export function useTabletopRoom({
           scenes: [fallback],
           activeSceneId: fallback.id,
         });
-        setTabletopDocState(nextDoc, nextState);
+        setTabletopDocState(nextDoc, nextState, "bootstrap");
       }
+
+      publicDocRef.current = null;
 
       indexedPersistenceRef.current?.destroy();
       if (hasRemoteDocument) {
@@ -443,26 +455,51 @@ export function useTabletopRoom({
   }, [loadBootstrap]);
 
   useEffect(() => {
+    const flushPendingIfNeeded = () => {
+      if (persistTimerRef.current) {
+        window.clearTimeout(persistTimerRef.current);
+        persistTimerRef.current = null;
+      }
+      if (!isKeeper || !hasPendingPersistRef.current || !backendAvailableRef.current) {
+        latestPersistUpdateRef.current = "";
+        return;
+      }
+      const pendingUpdate = latestPersistUpdateRef.current;
+      latestPersistUpdateRef.current = "";
+      void flushPersistedDoc(doc, pendingUpdate).catch((error) => {
+        console.error("Failed to flush pending tabletop updates:", error);
+      });
+    };
+
     const handleDocUpdate = (update: Uint8Array, origin: unknown) => {
       const next = getTabletopDocState(doc, roomId);
       setState(isKeeper ? next : projectTabletopStateForViewer({ state: next, isKeeper }));
-      if (origin === "remote" || suppressPersistRef.current) return;
+      if (
+        origin === "remote" ||
+        origin === "bootstrap" ||
+        origin === "optimistic-token" ||
+        suppressPersistRef.current
+      ) {
+        return;
+      }
       const updateBase64 = encodeTabletopUpdate(update);
       bridgeRef.current?.sendUpdate(updateBase64);
       if (!isKeeper) return;
       schedulePersistedDoc(doc, updateBase64);
     };
 
-    doc.on("update", handleDocUpdate);
-    return () => {
-      doc.off("update", handleDocUpdate);
-      if (persistTimerRef.current) {
-        window.clearTimeout(persistTimerRef.current);
-        persistTimerRef.current = null;
-      }
-      latestPersistUpdateRef.current = "";
+    const handlePageHide = () => {
+      flushPendingIfNeeded();
     };
-  }, [doc, isKeeper, roomId, schedulePersistedDoc]);
+
+    doc.on("update", handleDocUpdate);
+    window.addEventListener("pagehide", handlePageHide);
+    return () => {
+      window.removeEventListener("pagehide", handlePageHide);
+      doc.off("update", handleDocUpdate);
+      flushPendingIfNeeded();
+    };
+  }, [doc, flushPersistedDoc, isKeeper, roomId, schedulePersistedDoc]);
 
   useEffect(() => {
     if (!backendAvailable) return;
@@ -473,17 +510,14 @@ export function useTabletopRoom({
       onRemoteUpdate: (payload) => {
         if (payload.roomId !== roomId || payload.scope !== scope) return;
         if (payload.state) {
-          setTabletopDocState(doc, payload.state);
+          setTabletopDocState(doc, payload.state, "remote");
           return;
         }
         applyTabletopUpdateBase64(doc, payload.updateBase64);
       },
       onTokenCommit: (payload) => {
         if (payload.roomId !== roomId) return;
-        setTabletopDocState(
-          doc,
-          upsertTabletopTokenLocally(getTabletopDocState(doc, roomId), payload.token)
-        );
+        upsertTabletopDocToken(doc, payload.token, "remote");
       },
       onStatusChange: (status, error) => {
         if (!backendAvailableRef.current) return;
@@ -530,21 +564,12 @@ export function useTabletopRoom({
         (payload) => {
           if (payload.eventType === "DELETE") {
             const oldToken = payload.old as { id?: string };
-            setTabletopDocState(
-              doc,
-              removeTabletopTokenLocally(
-                getTabletopDocState(doc, roomId),
-                oldToken.id || ""
-              )
-            );
+            removeTabletopDocToken(doc, oldToken.id || "", "remote");
             return;
           }
           const token = mapTabletopTokenRow(payload.new);
           if (!token) return;
-          setTabletopDocState(
-            doc,
-            upsertTabletopTokenLocally(getTabletopDocState(doc, roomId), token)
-          );
+          upsertTabletopDocToken(doc, token, "remote");
         }
       )
       .subscribe();
@@ -593,7 +618,9 @@ export function useTabletopRoom({
         (result) => result.error && !isTokenNotFoundError(result.error)
       );
       if (failed?.error) {
-        alert(getErrorMessage(failed.error, "删除场景点位失败"));
+        notify(getErrorMessage(failed.error, "删除场景点位失败"), {
+          tone: "error",
+        });
         return;
       }
     }
@@ -689,13 +716,13 @@ export function useTabletopRoom({
       }
       const { data, error } = await upsertTabletopToken(token);
       if (error) {
-        alert(getErrorMessage(error, "添加 Token 失败"));
+        notify(getErrorMessage(error, "添加 Token 失败"), { tone: "error" });
         return;
       }
       const nextToken = mapTabletopTokenRow(data) || token;
-      await applyState((current) => upsertTabletopTokenLocally(current, nextToken));
+      upsertTabletopDocToken(doc, nextToken, "remote");
     },
-    [activeScene, applyState, charactersById, isKeeper, roomId]
+    [activeScene, applyState, charactersById, doc, isKeeper, roomId]
   );
 
   const createShape = useCallback(
@@ -717,36 +744,37 @@ export function useTabletopRoom({
         sceneId: activeScene.id,
         ...shape,
       });
-      await applyState((current) =>
-        upsertTabletopShapeLocally(current, nextShape)
-      );
+      // O(1) direct entity write bypasses full-state JSON diffing
+      upsertTabletopDocShape(doc, nextShape, "local");
     },
-    [activeScene, applyState, isKeeper]
+    [activeScene, doc, isKeeper]
   );
 
   const updateShape = useCallback(
     async (shape: TabletopShape) => {
       if (!isKeeper || !activeScene || shape.sceneId !== activeScene.id) return;
-      await applyState((current) =>
-        upsertTabletopShapeLocally(current, {
+      upsertTabletopDocShape(
+        doc,
+        {
           ...shape,
           x: clampTabletopCoordinate(shape.x),
           y: clampTabletopCoordinate(shape.y),
           width: clampTabletopCoordinate(shape.width, 1),
           height: clampTabletopCoordinate(shape.height, 1),
           updatedAt: new Date().toISOString(),
-        })
+        },
+        "local"
       );
     },
-    [activeScene, applyState, isKeeper]
+    [activeScene, doc, isKeeper]
   );
 
   const deleteShape = useCallback(
     async (shapeId: string) => {
       if (!isKeeper) return;
-      await applyState((current) => removeTabletopShapeLocally(current, shapeId));
+      removeTabletopDocShape(doc, shapeId, "local");
     },
-    [applyState, isKeeper]
+    [doc, isKeeper]
   );
 
   const updateMapTile = useCallback(
@@ -762,32 +790,36 @@ export function useTabletopRoom({
   const moveToken = useCallback(
     async (token: TabletopToken, position: { x: number; y: number }) => {
       if (!canMoveToken(token)) return;
+      const optimisticToken: TabletopToken = {
+        ...token,
+        ...position,
+        updatedAt: new Date().toISOString(),
+      };
       if (!backendAvailableRef.current) {
         await applyState((current) =>
-          upsertTabletopTokenLocally(current, {
-            ...token,
-            ...position,
-            updatedAt: new Date().toISOString(),
-          })
+          upsertTabletopTokenLocally(current, optimisticToken)
         );
         return;
       }
+
+      // Optimistic UI: commit coordinates locally immediately so dragging never snaps back.
+      const previousToken = { ...token };
+      upsertTabletopDocToken(doc, optimisticToken, "optimistic-token");
+
       const { data, error } = await moveTabletopToken({
         tokenId: token.id,
         x: position.x,
         y: position.y,
       });
       if (error) {
-        alert(getErrorMessage(error, "移动 Token 失败"));
-        await loadBootstrap();
+        upsertTabletopDocToken(doc, previousToken, "remote");
+        notify(getErrorMessage(error, "移动 Token 失败"), { tone: "error" });
         return;
       }
-      const nextToken =
-        mapTabletopTokenRow(data) ||
-        ({ ...token, ...position, updatedAt: new Date().toISOString() } satisfies TabletopToken);
-      await applyState((current) => upsertTabletopTokenLocally(current, nextToken));
+      const nextToken = mapTabletopTokenRow(data) || optimisticToken;
+      upsertTabletopDocToken(doc, nextToken, "remote");
     },
-    [applyState, canMoveToken, loadBootstrap]
+    [applyState, canMoveToken, doc]
   );
 
   const updateTokenFlags = useCallback(
@@ -798,15 +830,18 @@ export function useTabletopRoom({
         await applyState((current) => upsertTabletopTokenLocally(current, nextToken));
         return;
       }
+      const previousToken = { ...token };
+      upsertTabletopDocToken(doc, nextToken, "optimistic-token");
       const { data, error } = await upsertTabletopToken(nextToken);
       if (error) {
-        alert(getErrorMessage(error, "更新 Token 失败"));
+        upsertTabletopDocToken(doc, previousToken, "remote");
+        notify(getErrorMessage(error, "更新 Token 失败"), { tone: "error" });
         return;
       }
       const savedToken = mapTabletopTokenRow(data) || nextToken;
-      await applyState((current) => upsertTabletopTokenLocally(current, savedToken));
+      upsertTabletopDocToken(doc, savedToken, "remote");
     },
-    [applyState, isKeeper]
+    [applyState, doc, isKeeper]
   );
 
   const toggleTokenHidden = useCallback(
@@ -829,13 +864,13 @@ export function useTabletopRoom({
       }
       const { error } = await deleteTabletopToken(tokenId);
       if (error && !isTokenNotFoundError(error)) {
-        alert(getErrorMessage(error, "删除 Token 失败"));
+        notify(getErrorMessage(error, "删除 Token 失败"), { tone: "error" });
         return;
       }
-      await applyState((current) => removeTabletopTokenLocally(current, tokenId));
+      removeTabletopDocToken(doc, tokenId, "remote");
       setSelectedTokenId((previous) => (previous === tokenId ? null : previous));
     },
-    [applyState, isKeeper]
+    [applyState, doc, isKeeper]
   );
   const applyFogRect = useCallback(
     async (
@@ -858,21 +893,17 @@ export function useTabletopRoom({
   const updateFogRegion = useCallback(
     async (region: FogRegion) => {
       if (!isKeeper) return;
-      await applyState((current) =>
-        upsertTabletopFogRegionLocally(current, region)
-      );
+      upsertTabletopDocFogRegion(doc, region, "local");
     },
-    [applyState, isKeeper]
+    [doc, isKeeper]
   );
 
   const deleteFogRegion = useCallback(
     async (regionId: string) => {
       if (!isKeeper) return;
-      await applyState((current) =>
-        removeTabletopFogRegionLocally(current, regionId)
-      );
+      removeTabletopDocFogRegion(doc, regionId, "local");
     },
-    [applyState, isKeeper]
+    [doc, isKeeper]
   );
 
   return {

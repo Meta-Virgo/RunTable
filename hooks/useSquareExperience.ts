@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { notify } from "../components/FeedbackProvider";
 import type { ClipboardEvent, DragEvent, MouseEvent } from "react";
 import type { Character, CreateSquarePostModuleInput } from "../types";
 import { fetchUserInvestigators } from "../services/characters";
@@ -133,7 +134,7 @@ export function useSquareExperience({
     if (!file.type.startsWith("image/")) return;
 
     if (file.size > 5 * 1024 * 1024) {
-      alert("图片大小不能超过 5MB");
+      notify("图片大小不能超过 5MB", { tone: "warning" });
       return;
     }
 
@@ -182,14 +183,14 @@ export function useSquareExperience({
         pendingModules
       );
       if (!result.ok && result.message) {
-        alert(result.message);
+        notify(result.message, { tone: "error" });
       } else if (result.ok) {
         setNewPostContent("");
         setPendingImage(null);
         setPendingModules([]);
       }
     } catch (error: any) {
-      alert("图片上传失败: " + error.message);
+      notify("图片上传失败: " + error.message, { tone: "error" });
     } finally {
       setPosting(false);
     }
@@ -235,7 +236,7 @@ export function useSquareExperience({
       event.stopPropagation();
       const result = await notifications.deleteNotification(notificationId);
       if (!result.ok && result.message) {
-        alert(result.message);
+        notify(result.message, { tone: "error" });
       }
     },
     [notifications]

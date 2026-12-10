@@ -4,6 +4,7 @@ import Cropper from "react-easy-crop";
 import { Loader2 } from "lucide-react";
 import getCroppedImg from "../utils/cropImage";
 import { cn } from "./UI";
+import { notify } from "./FeedbackProvider";
 
 interface ImageCropDialogProps {
   imageSrc: string;
@@ -76,7 +77,7 @@ export const ImageCropDialog: React.FC<ImageCropDialogProps> = ({
 
       await onConfirm(blob);
     } catch (error: any) {
-      alert(error.message || "图片处理失败");
+      notify(error.message || "图片处理失败", { tone: "error" });
     }
   };
 

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { notify } from "./FeedbackProvider";
 import {
   Hash,
   Search,
@@ -131,7 +132,7 @@ export const Square: React.FC<SquareProps> = ({
         repository: friendsRepository,
         storage: localStorage,
       });
-      alert(result.message);
+      notify(result.message, { tone: "error" });
     },
     [currentUser?.id, onLoginRequest]
   );

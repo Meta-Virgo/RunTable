@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { notify } from "./FeedbackProvider";
 import {
   CalendarClock,
   Check,
@@ -156,7 +157,9 @@ export const Messages: React.FC<MessagesProps> = ({
             onDeclined={async (invitationId) => {
               const { error } = await declineRoomInvitation(invitationId);
               if (error) {
-                alert(getSocialMessageErrorMessage(error, "拒绝邀请失败"));
+                notify(getSocialMessageErrorMessage(error, "拒绝邀请失败"), {
+        tone: "error",
+      });
               }
               await social.refreshInvitations();
             }}
@@ -316,7 +319,7 @@ const DirectThread: React.FC<{
     if (result.ok) {
       setDraft("");
     } else if (result.message) {
-      alert(result.message);
+      notify(result.message, { tone: "error" });
     }
   };
 

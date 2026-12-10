@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { Profile, Friendship, GameHistory } from "../types";
 import { Button, Modal } from "./UI";
+import { notify } from "./FeedbackProvider";
 import {
   Search,
   UserPlus,
@@ -118,7 +119,7 @@ export const Friends: React.FC<FriendsProps> = ({
       repository: friendsRepository,
       storage: localStorage,
     });
-    alert(result.message);
+    notify(result.message);
     if (result.status === "sent") {
       void fetchFriendsOverviewForUser();
     }
@@ -151,7 +152,7 @@ export const Friends: React.FC<FriendsProps> = ({
     const { error } = await friendsRepository.deleteFriendship(deleteTargetId);
 
     if (error) {
-      alert("删除失败: " + error.message);
+      notify("删除失败: " + error.message, { tone: "error" });
     } else {
       setFriends((prev) => prev.filter((f) => f.id !== deleteTargetId));
       setShowDeleteModal(false);

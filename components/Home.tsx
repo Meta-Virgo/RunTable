@@ -1,6 +1,7 @@
 import React, { Suspense, useState, useEffect } from "react";
 import { Room, Character, type ModuleTemplate } from "../types";
 import { Button, Input, Textarea, Modal, cn } from "./UI";
+import { notify } from "./FeedbackProvider";
 import {
   Plus,
   User,
@@ -350,7 +351,9 @@ export const Home: React.FC<HomeProps> = ({
         try {
           await setRoomPassword(data.id, newRoomPassword);
         } catch (passwordError: any) {
-          alert("房间已创建，但密码保存失败: " + passwordError.message);
+          notify("房间已创建，但密码保存失败: " + passwordError.message, {
+            tone: "warning",
+          });
           setLoading(false);
           return;
         }
@@ -366,69 +369,79 @@ export const Home: React.FC<HomeProps> = ({
     }
     setLoading(false);
     if (error) {
-      alert("创建房间失败: " + error.message);
+      notify("创建房间失败: " + error.message, { tone: "error" });
     }
   };
 
   const handleUpdateRoom = async () => {
     if (!editingRoom || !editingRoom.title.trim()) return;
     setLoading(true);
+    try {
+      const { error } = await updateRoomDetails(editingRoom.id, {
+        title: editingRoom.title,
+        description: editingRoom.description,
+        cover_image_url: editingRoom.cover_image_url || null,
+      });
 
-    const { error } = await updateRoomDetails(editingRoom.id, {
-      title: editingRoom.title,
-      description: editingRoom.description,
-      cover_image_url: editingRoom.cover_image_url || null,
-    });
-
-    if (!error) {
-      if (editingRoom.password !== undefined) {
-        try {
-          await setRoomPassword(editingRoom.id, editingRoom.password || "");
-        } catch (passwordError: any) {
-          alert("房间已更新，但密码保存失败: " + passwordError.message);
-          setLoading(false);
-          return;
+      if (!error) {
+        if (editingRoom.password !== undefined) {
+          try {
+            await setRoomPassword(editingRoom.id, editingRoom.password || "");
+          } catch (passwordError: any) {
+            notify("房间已更新，但密码保存失败: " + passwordError.message, {
+              tone: "warning",
+            });
+            return;
+          }
         }
+        setEditingRoom(null);
+        notify("房间信息已更新", { tone: "success" });
+      } else {
+        notify("更新房间失败: " + error.message, { tone: "error" });
       }
-      setEditingRoom(null);
-    } else {
-      alert("更新房间失败: " + error.message);
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   };
 
   const handleUpdateProfile = async () => {
     setLoading(true);
-    const result = await saveProfile({
-      nickname: editNickname,
-      bio: editBio,
-      avatar_url: editAvatar,
-    });
+    try {
+      const result = await saveProfile({
+        nickname: editNickname,
+        bio: editBio,
+        avatar_url: editAvatar,
+      });
 
-    if (result.ok) {
-      alert("个人资料已保存");
-    } else if (result.message) {
-      alert(result.message);
+      if (result.ok) {
+        notify("个人资料已保存", { tone: "success" });
+      } else if (result.message) {
+        notify(result.message, { tone: "error" });
+      }
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   };
 
   const handleChangePassword = async () => {
     if (newPassword !== confirmNewPassword) {
-      alert("两次输入的密码不一致");
+      notify("两次输入的密码不一致", { tone: "warning" });
       return;
     }
     setLoading(true);
-    const result = await changePassword(newPassword);
+    try {
+      const result = await changePassword(newPassword);
 
-    if (result.ok) {
-      alert("密码修改成功");
-      setNewPassword("");
-      setConfirmNewPassword("");
-    } else if (result.message) {
-      alert(result.message);
+      if (result.ok) {
+        notify("密码修改成功", { tone: "success" });
+        setNewPassword("");
+        setConfirmNewPassword("");
+      } else if (result.message) {
+        notify(result.message, { tone: "error" });
+      }
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   };
 
   const handleResetProfileForm = () => {
@@ -442,7 +455,7 @@ export const Home: React.FC<HomeProps> = ({
   const handleDeleteNotification = async (notificationId: string) => {
     const result = await deleteNotification(notificationId);
     if (!result.ok && result.message) {
-      alert(result.message);
+      notify(result.message, { tone: "error" });
     }
   };
 
@@ -451,7 +464,7 @@ export const Home: React.FC<HomeProps> = ({
     if (result.ok) {
       setShowCharModal(false);
     } else if (result.message) {
-      alert(result.message);
+      notify(result.message, { tone: "error" });
     }
   };
 
@@ -460,7 +473,7 @@ export const Home: React.FC<HomeProps> = ({
     if (result.ok) {
       setShowCharModal(false);
     } else if (result.message) {
-      alert(result.message);
+      notify(result.message, { tone: "error" });
     }
   };
 

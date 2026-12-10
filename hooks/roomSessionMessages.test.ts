@@ -206,4 +206,56 @@ describe("room session messages", () => {
       "user-1"
     );
   });
+
+  it("emits optimistic logs immediately and reports failures cleanly", async () => {
+    const appended: Log[] = [];
+    const successes: string[] = [];
+    const failures: Array<{ id: string; message: string }> = [];
+
+    const addMessage = vi
+      .fn()
+      .mockResolvedValueOnce({ error: null })
+      .mockResolvedValueOnce({ error: { message: "network down" } });
+
+    await sendRoomSessionLog({
+      context: { roomId: "room-1", userId: "user-1", activeCharId: "char-1" },
+      type: "normal",
+      content: "optimistic hello",
+      addMessage,
+      optimistic: {
+        characters: [character()],
+        userNickname: "Yves",
+        onOptimisticAppend: (item) => appended.push(item),
+        onSendSuccess: (id) => successes.push(id),
+        onSendFailure: (id, message) => failures.push({ id, message }),
+      },
+    });
+
+    expect(appended.length).toBe(1);
+    expect(appended[0].deliveryStatus).toBe("sending");
+    expect(appended[0].clientMutationId).toBeTruthy();
+    expect(successes).toEqual([appended[0].clientMutationId]);
+
+    const consoleError = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+
+    await sendRoomSessionLog({
+      context: { roomId: "room-1", userId: "user-1", activeCharId: "char-1" },
+      type: "normal",
+      content: "will fail",
+      addMessage,
+      optimistic: {
+        characters: [character()],
+        userNickname: "Yves",
+        onOptimisticAppend: (item) => appended.push(item),
+        onSendSuccess: (id) => successes.push(id),
+        onSendFailure: (id, message) => failures.push({ id, message }),
+      },
+    });
+
+    consoleError.mockRestore();
+    expect(failures.length).toBe(1);
+    expect(failures[0].message).toBe("network down");
+  });
 });

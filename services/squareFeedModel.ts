@@ -64,8 +64,12 @@ export function attachSquareCommentPreviews(input: {
   previews: Array<{ postId: string; comments: any[] }>;
   profileMap: Map<string, any>;
 }) {
+  const previewsByPostId = new Map(
+    input.previews.map((item) => [item.postId, item])
+  );
+
   return input.posts.map((post) => {
-    const result = input.previews.find((item) => item.postId === post.id);
+    const result = previewsByPostId.get(post.id);
     if (!result) return post;
 
     return {

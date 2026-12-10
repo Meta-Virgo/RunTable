@@ -1,12 +1,14 @@
-import React from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
+  AlertCircle,
   BookOpen,
   Dice5,
   EyeOff,
   Info,
   Quote,
   RefreshCw,
+  RotateCcw,
   Swords,
   Trash2,
   User,
@@ -45,7 +47,11 @@ interface ChatLogViewportProps {
   }) => void;
   onClearActiveMessage: () => void;
   onDeleteMessage: (id: string) => void;
+  onRetryMessage?: (log: Log) => void;
 }
+
+const INITIAL_VISIBLE_LOG_WINDOW = 120;
+const LOG_WINDOW_STEP = 120;
 
 export const ChatLogViewport: React.FC<ChatLogViewportProps> = ({
   logs,
@@ -65,25 +71,115 @@ export const ChatLogViewport: React.FC<ChatLogViewportProps> = ({
   onQuoteMessage,
   onClearActiveMessage,
   onDeleteMessage,
-}) => (
+  onRetryMessage,
+}) => {
+  // O(1) character lookup map instead of O(L * C) characters.find() per log item
+  const charactersById = useMemo(
+    () => new Map(characters.map((character) => [character.id, character])),
+    [characters]
+  );
+
+  // Windowed DOM rendering caps mounted message nodes for long 500–2000+ log sessions
+  const [visibleWindowSize, setVisibleWindowSize] = useState(
+    INITIAL_VISIBLE_LOG_WINDOW
+  );
+  const hiddenLoadedCount = Math.max(0, logs.length - visibleWindowSize);
+  const visibleLogs = useMemo(
+    () => (hiddenLoadedCount > 0 ? logs.slice(hiddenLoadedCount) : logs),
+    [hiddenLoadedCount, logs]
+  );
+
+  useEffect(() => {
+    if (logs.length === 0) {
+      setVisibleWindowSize(INITIAL_VISIBLE_LOG_WINDOW);
+    }
+  }, [logs.length]);
+
+  const handleViewportScroll = () => {
+    if (
+      hiddenLoadedCount > 0 &&
+      logsContainerRef.current &&
+      logsContainerRef.current.scrollTop < 120
+    ) {
+      setVisibleWindowSize((prev) => prev + LOG_WINDOW_STEP);
+      return;
+    }
+    onScroll();
+  };
+
+  // Track which logs were present on initial mount / older pagination so
+  // hitstop + impact-frame critical roll feedback only plays on live incoming rolls.
+  const baselineCapturedRef = useRef(false);
+  const seenLogKeysRef = useRef<Set<string>>(new Set());
+  const newestSeenTimestampRef = useRef<number>(0);
+
+  const liveCriticalKeys = new Set<string>();
+  if (baselineCapturedRef.current) {
+    for (const item of visibleLogs) {
+      const key = item.clientMutationId || item.id;
+      if (seenLogKeysRef.current.has(key)) continue;
+      const ts = item.createdAt ? Date.parse(item.createdAt) : Date.now();
+      if (
+        (item.type === "dice" || item.type === "dice_secret") &&
+        ts >= newestSeenTimestampRef.current - 5000
+      ) {
+        liveCriticalKeys.add(key);
+      }
+    }
+  }
+
+  useEffect(() => {
+    if (logs.length === 0) {
+      baselineCapturedRef.current = false;
+      seenLogKeysRef.current.clear();
+      newestSeenTimestampRef.current = 0;
+      return;
+    }
+
+    for (const item of logs) {
+      const key = item.clientMutationId || item.id;
+      seenLogKeysRef.current.add(key);
+      const ts = item.createdAt ? Date.parse(item.createdAt) : 0;
+      if (ts > newestSeenTimestampRef.current) {
+        newestSeenTimestampRef.current = ts;
+      }
+    }
+    baselineCapturedRef.current = true;
+  }, [logs]);
+
+  return (
   <div
     ref={logsContainerRef}
-    onScroll={onScroll}
+    onScroll={handleViewportScroll}
     className="flex-1 overflow-y-auto px-3 md:px-8 py-4 pt-4 pb-48 custom-scrollbar overscroll-contain scroll-smooth bg-dicecho-bg/35"
   >
     <div className="space-y-6 min-h-full">
-      {hasMore && (
+      {hiddenLoadedCount > 0 ? (
         <div className="flex justify-center py-2 shrink-0">
-          {isLoading ? (
-            <span className="text-xs text-dicecho-primary flex items-center gap-2">
-              <RefreshCw size={12} className="animate-spin" /> 加载中...
-            </span>
-          ) : (
-            <span className="text-xs text-slate-500 animate-pulse">
-              加载更多历史记录...
-            </span>
-          )}
+          <button
+            type="button"
+            onClick={() =>
+              setVisibleWindowSize((prev) => prev + LOG_WINDOW_STEP)
+            }
+            className="rounded-full border border-dicecho-border/50 bg-dicecho-card/80 px-3 py-1 text-xs text-dicecho-muted transition-colors hover:border-dicecho-primary/50 hover:text-white"
+          >
+            展开更早的 {Math.min(LOG_WINDOW_STEP, hiddenLoadedCount)} 条已加载记录（共 {hiddenLoadedCount} 条）
+          </button>
         </div>
+      ) : (
+        hasMore && (
+          <div className="flex justify-center py-2 shrink-0">
+            {isLoading ? (
+              <span className="text-xs text-dicecho-primary flex items-center gap-2">
+                <RefreshCw size={12} className="animate-spin" /> 加载中...
+              </span>
+            ) : (
+              <span className="text-xs text-slate-500 animate-pulse">
+                加载更多历史记录...
+              </span>
+            )}
+          </div>
+        )
       )}
       {logs.length === 0 && (
         <div className="flex flex-col items-center justify-center h-[60vh] text-slate-600">
@@ -96,34 +192,45 @@ export const ChatLogViewport: React.FC<ChatLogViewportProps> = ({
         </div>
       )}
 
-      {logs.map((log) => (
-        <ChatLogItem
-          key={log.id}
-          activeMessageId={activeMessageId}
-          characters={characters}
-          isKP={isKP}
-          log={log}
-          profileLoadingUserId={profileLoadingUserId}
-          onClearActiveMessage={onClearActiveMessage}
-          onDeleteMessage={onDeleteMessage}
-          onOpenUserProfile={onOpenUserProfile}
-          onQuoteMessage={onQuoteMessage}
-          onTouchEnd={onTouchEnd}
-          onTouchMove={onTouchMove}
-          onTouchStart={onTouchStart}
-        />
-      ))}
+      {visibleLogs.map((log) => {
+        const stableKey = log.clientMutationId || log.id;
+        const logCharacter = charactersById.get(log.charId);
+        return (
+          <ChatLogItem
+            key={stableKey}
+            isActiveMessage={activeMessageId === log.id}
+            characterUserId={logCharacter?.user_id || null}
+            isKP={isKP}
+            isLiveRoll={liveCriticalKeys.has(stableKey)}
+            log={log}
+            isProfileLoading={
+              Boolean(profileLoadingUserId) &&
+              profileLoadingUserId === (log.userId || logCharacter?.user_id)
+            }
+            onClearActiveMessage={onClearActiveMessage}
+            onDeleteMessage={onDeleteMessage}
+            onOpenUserProfile={onOpenUserProfile}
+            onQuoteMessage={onQuoteMessage}
+            onRetryMessage={onRetryMessage}
+            onTouchEnd={onTouchEnd}
+            onTouchMove={onTouchMove}
+            onTouchStart={onTouchStart}
+          />
+        );
+      })}
       <div ref={logsEndRef} />
     </div>
   </div>
-);
+  );
+};
 
-const ChatLogItem: React.FC<{
+const ChatLogItem = React.memo<{
   log: Log;
-  characters: Character[];
+  characterUserId: string | null;
   isKP: boolean;
-  activeMessageId: string | null;
-  profileLoadingUserId: string | null;
+  isLiveRoll?: boolean;
+  isActiveMessage: boolean;
+  isProfileLoading: boolean;
   onOpenUserProfile: (userId?: string | null) => void;
   onTouchStart: (id: string) => void;
   onTouchEnd: () => void;
@@ -135,12 +242,14 @@ const ChatLogItem: React.FC<{
   }) => void;
   onClearActiveMessage: () => void;
   onDeleteMessage: (id: string) => void;
-}> = ({
+  onRetryMessage?: (log: Log) => void;
+}>(function ChatLogItem({
   log,
-  characters,
+  characterUserId,
   isKP,
-  activeMessageId,
-  profileLoadingUserId,
+  isLiveRoll = false,
+  isActiveMessage,
+  isProfileLoading,
   onOpenUserProfile,
   onTouchStart,
   onTouchEnd,
@@ -148,7 +257,8 @@ const ChatLogItem: React.FC<{
   onQuoteMessage,
   onClearActiveMessage,
   onDeleteMessage,
-}) => {
+  onRetryMessage,
+}) {
   const isSystem = log.type === "system";
   const isDice = log.type === "dice" || log.type === "dice_secret";
   const isStatus = log.type === "status";
@@ -164,8 +274,10 @@ const ChatLogItem: React.FC<{
       <DiceLogItem
         displayName={displayName}
         isKP={isKP}
+        isLiveRoll={isLiveRoll}
         log={log}
         onDeleteMessage={onDeleteMessage}
+        onRetryMessage={onRetryMessage}
       />
     );
   }
@@ -189,8 +301,7 @@ const ChatLogItem: React.FC<{
       ? "text-dicecho-primary"
       : "text-dicecho-accent";
 
-  const logCharacter = characters.find((character) => character.id === log.charId);
-  const profileUserId = log.userId || logCharacter?.user_id || null;
+  const profileUserId = log.userId || characterUserId;
 
   return (
     <div
@@ -202,7 +313,7 @@ const ChatLogItem: React.FC<{
       <div className="mt-1 shrink-0">
         <button
           type="button"
-          disabled={!profileUserId || profileLoadingUserId === profileUserId}
+          disabled={!profileUserId || isProfileLoading}
           onClick={() => onOpenUserProfile(profileUserId)}
           className={cn(
             "rounded-lg bg-dicecho-card border border-dicecho-border/50 shadow-sm relative overflow-hidden flex items-center justify-center",
@@ -240,10 +351,30 @@ const ChatLogItem: React.FC<{
           <span className="text-[10px] text-slate-500 font-mono">
             {log.timestamp}
           </span>
+          {log.deliveryStatus === "sending" && (
+            <span className="text-[10px] text-dicecho-muted/80">发送中...</span>
+          )}
+          {log.deliveryStatus === "failed" && (
+            <span className="inline-flex items-center gap-1 text-[10px] text-rose-400">
+              <AlertCircle size={11} />
+              发送失败
+              {onRetryMessage && (
+                <button
+                  type="button"
+                  onClick={() => onRetryMessage(log)}
+                  className="ml-0.5 inline-flex items-center gap-0.5 underline hover:text-rose-200"
+                >
+                  <RotateCcw size={10} />
+                  重试
+                </button>
+              )}
+            </span>
+          )}
         </div>
         <div
           className={cn(
-            "flex items-center gap-2 group/bubble",
+            "flex items-center gap-2 group/bubble transition-opacity",
+            log.deliveryStatus === "sending" && "opacity-75",
             alignRight ? "flex-row-reverse" : "flex-row"
           )}
         >
@@ -258,7 +389,7 @@ const ChatLogItem: React.FC<{
           <div
             className={cn(
               "flex items-center gap-1 transition-opacity",
-              activeMessageId === log.id
+              isActiveMessage
                 ? "opacity-100"
                 : "opacity-100 md:opacity-0 md:group-hover/bubble:opacity-100",
               alignRight ? "flex-row-reverse" : "flex-row"
@@ -293,45 +424,64 @@ const ChatLogItem: React.FC<{
       </div>
     </div>
   );
-};
+});
 
-const SystemLogItem: React.FC<{ log: Log; isStatus: boolean }> = ({
-  log,
-  isStatus,
-}) => (
-  <div className="flex justify-center py-2 animate-fade-in">
-    <div
-      className={cn(
-        "text-xs px-4 py-2 rounded-lg border flex items-start gap-2 shadow-sm backdrop-blur-sm max-w-[85%]",
-        isStatus
-          ? "bg-red-500/10 border-red-500/20 text-red-300"
-          : "bg-dicecho-panel/70 border-dicecho-border/50 text-dicecho-muted"
-      )}
-    >
-      <div className="mt-0.5 shrink-0">
-        {isStatus ? <Activity size={12} /> : <Info size={12} />}
+const SystemLogItem = React.memo<{ log: Log; isStatus: boolean }>(
+  function SystemLogItem({ log, isStatus }) {
+    return (
+      <div className="flex justify-center py-2 animate-fade-in">
+        <div
+          className={cn(
+            "text-xs px-4 py-2 rounded-lg border flex items-start gap-2 shadow-sm backdrop-blur-sm max-w-[85%]",
+            isStatus
+              ? "bg-red-500/10 border-red-500/20 text-red-300"
+              : "bg-dicecho-panel/70 border-dicecho-border/50 text-dicecho-muted"
+          )}
+        >
+          <div className="mt-0.5 shrink-0">
+            {isStatus ? <Activity size={12} /> : <Info size={12} />}
+          </div>
+          <span className="font-mono whitespace-pre-wrap text-left leading-relaxed">
+            {log.content}
+          </span>
+        </div>
       </div>
-      <span className="font-mono whitespace-pre-wrap text-left leading-relaxed">
-        {log.content}
-      </span>
-    </div>
-  </div>
+    );
+  }
 );
 
-const DiceLogItem: React.FC<{
+const DiceLogItem = React.memo<{
   log: Log;
   displayName: string;
   isKP: boolean;
+  isLiveRoll?: boolean;
   onDeleteMessage: (id: string) => void;
-}> = ({ log, displayName, isKP, onDeleteMessage }) => {
-  let diceData: any = {
-    count: "?",
-    total: "?",
-    details: [] as number[],
-    type: 6,
-  };
+  onRetryMessage?: (log: Log) => void;
+}>(function DiceLogItem({
+  log,
+  displayName,
+  isKP,
+  isLiveRoll = false,
+  onDeleteMessage,
+  onRetryMessage,
+}) {
   const isHidden = log.type === "dice_secret";
   const canSee = isKP || log.isMine;
+
+  const diceData = useMemo(() => {
+    const fallback: any = {
+      count: "?",
+      total: "?",
+      details: [] as number[],
+      type: 6,
+    };
+    if (isHidden && !canSee) return fallback;
+    try {
+      return JSON.parse(log.content);
+    } catch {
+      return { ...fallback, total: log.content as any };
+    }
+  }, [canSee, isHidden, log.content]);
 
   if (isHidden && !canSee) {
     return (
@@ -359,12 +509,6 @@ const DiceLogItem: React.FC<{
         </div>
       </div>
     );
-  }
-
-  try {
-    diceData = JSON.parse(log.content);
-  } catch (error) {
-    diceData.total = log.content as any;
   }
 
   let borderColor = isHidden ? "border-dicecho-primary" : "border-dicecho-primary";
@@ -401,12 +545,21 @@ const DiceLogItem: React.FC<{
     }
   }
 
+  const critAnimClass =
+    isLiveRoll && diceData.checkResult === "critical_success"
+      ? "animate-dice-crit-success"
+      : isLiveRoll && diceData.checkResult === "critical_failure"
+        ? "animate-dice-crit-failure"
+        : "";
+
   return (
     <div className="flex flex-col items-center py-4 animate-slide-up">
       <div
         className={cn(
-          "relative overflow-hidden bg-dicecho-panel rounded-lg border-l-4 shadow-sm p-4 min-w-[260px] max-w-sm w-full",
-          borderColor
+          "relative overflow-hidden bg-dicecho-panel rounded-lg border-l-4 shadow-sm p-4 min-w-[260px] max-w-sm w-full transition-opacity",
+          borderColor,
+          critAnimClass,
+          log.deliveryStatus === "sending" && "opacity-80"
         )}
       >
         {isHidden ? (
@@ -475,6 +628,20 @@ const DiceLogItem: React.FC<{
             </div>
           </div>
         )}
+        {log.deliveryStatus === "failed" && onRetryMessage && (
+          <div className="mt-2 flex items-center justify-between text-xs text-rose-400 relative z-10">
+            <span className="inline-flex items-center gap-1">
+              <AlertCircle size={12} /> 骰点发送失败
+            </span>
+            <button
+              type="button"
+              onClick={() => onRetryMessage(log)}
+              className="inline-flex items-center gap-1 rounded bg-rose-500/20 px-2 py-0.5 text-rose-200 hover:bg-rose-500/35"
+            >
+              <RotateCcw size={11} /> 重试
+            </button>
+          </div>
+        )}
         {log.isMine && (
           <button
             onClick={() => onDeleteMessage(log.id)}
@@ -486,23 +653,24 @@ const DiceLogItem: React.FC<{
       </div>
     </div>
   );
-};
+});
 
-const MessageBubble: React.FC<{
+const MessageBubble = React.memo<{
   log: Log;
   alignRight?: boolean;
   bubbleColor: string;
   onTouchStart: (id: string) => void;
   onTouchEnd: () => void;
   onTouchMove: () => void;
-}> = ({
+}>(function MessageBubble({
   log,
   alignRight,
   bubbleColor,
   onTouchStart,
   onTouchEnd,
   onTouchMove,
-}) => (
+}) {
+  return (
   <div
     className={cn(
       "px-4 py-2 md:px-5 md:py-3 rounded-lg text-sm leading-relaxed whitespace-pre-wrap shadow-sm border backdrop-blur-sm relative select-text",
@@ -546,4 +714,5 @@ const MessageBubble: React.FC<{
       log.content
     )}
   </div>
-);
+  );
+});

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import * as Y from "yjs";
 import { createEmptyTabletopState } from "./tabletopModel";
 import {
   applyTabletopUpdateBase64,
@@ -6,7 +7,10 @@ import {
   encodeTabletopDoc,
   encodeTabletopUpdate,
   getTabletopDocState,
+  removeTabletopDocToken,
+  restoreTabletopDoc,
   setTabletopDocState,
+  upsertTabletopDocToken,
 } from "./tabletopYjs";
 
 const scene = {
@@ -74,5 +78,103 @@ describe("tabletop yjs helpers", () => {
     });
 
     expect(getTabletopDocState(target, "room-1").activeSceneId).toBe("scene-1");
+  });
+
+  it("merges concurrent entity edits across shapes, fog regions, and tokens without overwriting", () => {
+    const baseState = {
+      ...createEmptyTabletopState("room-1"),
+      scenes: [scene],
+      activeSceneId: "scene-1",
+    };
+    const seedDoc = createTabletopDoc(baseState);
+    const seedSnapshot = encodeTabletopDoc(seedDoc);
+
+    const keeperDoc = restoreTabletopDoc({
+      roomId: "room-1",
+      snapshotBase64: seedSnapshot,
+    });
+    const peerDoc = restoreTabletopDoc({
+      roomId: "room-1",
+      snapshotBase64: seedSnapshot,
+    });
+
+    const keeperUpdates: string[] = [];
+    const peerUpdates: string[] = [];
+    keeperDoc.on("update", (u: Uint8Array) =>
+      keeperUpdates.push(encodeTabletopUpdate(u))
+    );
+    peerDoc.on("update", (u: Uint8Array) =>
+      peerUpdates.push(encodeTabletopUpdate(u))
+    );
+
+    // Keeper adds a fog region while peer moves/upserts a token concurrently
+    setTabletopDocState(keeperDoc, {
+      ...getTabletopDocState(keeperDoc, "room-1"),
+      fogRegions: [
+        {
+          id: "fog-1",
+          sceneId: "scene-1",
+          mode: "hidden",
+          shape: "rect",
+          points: [10, 20, 100, 80],
+        },
+      ],
+    });
+    upsertTabletopDocToken(peerDoc, {
+      id: "token-1",
+      roomId: "room-1",
+      sceneId: "scene-1",
+      characterId: "char-1",
+      x: 120,
+      y: 240,
+      size: 42,
+      rotation: 0,
+      zIndex: 1,
+      isHidden: false,
+      isLocked: false,
+      label: "Lin",
+      updatedAt: "2026-06-14T00:01:05.000Z",
+    });
+
+    expect(keeperUpdates.length).toBeGreaterThan(0);
+    expect(peerUpdates.length).toBeGreaterThan(0);
+
+    for (const u of peerUpdates) applyTabletopUpdateBase64(keeperDoc, u);
+    for (const u of keeperUpdates) applyTabletopUpdateBase64(peerDoc, u);
+
+    const keeperMerged = getTabletopDocState(keeperDoc, "room-1");
+    const peerMerged = getTabletopDocState(peerDoc, "room-1");
+
+    expect(keeperMerged.fogRegions.map((f) => f.id)).toEqual(["fog-1"]);
+    expect(keeperMerged.tokens.map((t) => t.id)).toEqual(["token-1"]);
+    expect(peerMerged.fogRegions.map((f) => f.id)).toEqual(["fog-1"]);
+    expect(peerMerged.tokens.map((t) => t.id)).toEqual(["token-1"]);
+
+    // Verify origin tagging and token removal
+    const origins: unknown[] = [];
+    keeperDoc.on("update", (_u: Uint8Array, origin: unknown) =>
+      origins.push(origin)
+    );
+    removeTabletopDocToken(keeperDoc, "token-1", "remote");
+    expect(origins).toEqual(["remote"]);
+    expect(getTabletopDocState(keeperDoc, "room-1").tokens).toEqual([]);
+  });
+
+  it("reads legacy single-key snapshots transparently for backwards compatibility", () => {
+    const legacyDoc = new Y.Doc();
+    legacyDoc.getMap("state").set("state", {
+      ...createEmptyTabletopState("room-legacy"),
+      scenes: [scene],
+      activeSceneId: "scene-1",
+    });
+    const legacySnapshot = encodeTabletopDoc(legacyDoc);
+    const restored = restoreTabletopDoc({
+      roomId: "room-legacy",
+      snapshotBase64: legacySnapshot,
+    });
+
+    const restoredState = getTabletopDocState(restored, "room-legacy");
+    expect(restoredState.scenes.length).toBe(1);
+    expect(restoredState.activeSceneId).toBe("scene-1");
   });
 });

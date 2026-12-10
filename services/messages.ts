@@ -148,6 +148,11 @@ export function mapMessageToLog(
     ? character.role || fallbackRoleForType(character.type)
     : "Keeper";
 
+  const clientMutationId =
+    typeof message.meta?.clientMutationId === "string"
+      ? message.meta.clientMutationId
+      : undefined;
+
   return {
     id: message.id,
     timestamp: formatMessageTimestamp(message.created_at),
@@ -161,6 +166,7 @@ export function mapMessageToLog(
     content: message.content,
     isMine: message.user_id === currentUserId,
     recipientId: message.recipient_id,
+    ...(clientMutationId ? { clientMutationId } : {}),
     quote: message.meta?.quote,
   };
 }

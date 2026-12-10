@@ -57,19 +57,3 @@ $env:DEEPSEEK_API_KEY="your_deepseek_api_key"
 ```
 
 The script links project `ejuwvqjaserearyvohxw` (`TRPG-Live-Singapore`, `ap-southeast-1`), sets the Edge Function secret when available, pushes migrations, and deploys `ask-ai`.
-
-## Vercel link and deploy
-
-```powershell
-.\scripts\deploy_vercel.ps1
-```
-
-This links the local checkout to `meta-virgos-projects/run-table`, pulls Vercel env values into `.env.local`, and lists configured env vars.
-
-To deploy immediately:
-
-```powershell
-.\scripts\deploy_vercel.ps1 -DeployProd
-```
-
-Pushing to GitHub `main` can also trigger Vercel automatically when the Git integration is enabled.

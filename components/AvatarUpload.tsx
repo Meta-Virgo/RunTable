@@ -3,6 +3,7 @@ import { Camera, Loader2, User } from "lucide-react";
 import { supabase } from "../supabase";
 import { ImageCropDialog } from "./ImageCropDialog";
 import { cn } from "./UI";
+import { notify } from "./FeedbackProvider";
 
 interface AvatarUploadProps {
   url?: string | null;
@@ -72,7 +73,7 @@ export const AvatarUpload: React.FC<AvatarUploadProps> = ({
       onUpload(data.publicUrl);
       closeDialog();
     } catch (error: any) {
-      alert("Error uploading avatar: " + error.message);
+      notify("头像上传失败: " + error.message, { tone: "error" });
     } finally {
       setUploading(false);
     }

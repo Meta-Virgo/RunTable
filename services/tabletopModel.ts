@@ -301,28 +301,35 @@ export function projectTabletopStateForViewer(input: {
   const source = normalizeTabletopState(input.state);
   if (input.isKeeper) return source;
 
+  const scenesById = new Map(source.scenes.map((scene) => [scene.id, scene]));
   const revealedByScene = new Map<string, Set<string>>();
   const hasTileGeometryByScene = new Map<string, boolean>();
   for (const scene of source.scenes) {
-    hasTileGeometryByScene.set(
-      scene.id,
-      scene.map.tiles.some((tile) => tile.kind !== "void")
-    );
-    revealedByScene.set(
-      scene.id,
-      new Set(
-        scene.map.tiles
-          .filter((tile) => tile.revealed)
-          .map((tile) => `${tile.x}:${tile.y}`)
-      )
-    );
+    let hasGeometry = false;
+    const revealed = new Set<string>();
+    for (const tile of scene.map.tiles) {
+      if (tile.kind !== "void") hasGeometry = true;
+      if (tile.revealed) revealed.add(`${tile.x}:${tile.y}`);
+    }
+    hasTileGeometryByScene.set(scene.id, hasGeometry);
+    revealedByScene.set(scene.id, revealed);
   }
 
-  const hiddenFogByScene = new Map<string, TabletopState["fogRegions"]>();
+  const hiddenFogByScene = new Map<
+    string,
+    Array<{ minX: number; maxX: number; minY: number; maxY: number }>
+  >();
   for (const region of source.fogRegions) {
     if (region.mode !== "hidden") continue;
+    if (region.shape !== "rect" || region.points.length < 4) continue;
+    const [rx, ry, rw, rh] = region.points;
     const list = hiddenFogByScene.get(region.sceneId) || [];
-    list.push(region);
+    list.push({
+      minX: Math.min(rx, rx + rw),
+      maxX: Math.max(rx, rx + rw),
+      minY: Math.min(ry, ry + rh),
+      maxY: Math.max(ry, ry + rh),
+    });
     hiddenFogByScene.set(region.sceneId, list);
   }
 
@@ -340,16 +347,13 @@ export function projectTabletopStateForViewer(input: {
     tokens: source.tokens.filter((token) => {
       if (token.isHidden) return false;
       const hiddenRegions = hiddenFogByScene.get(token.sceneId) || [];
-      const insideHiddenFog = hiddenRegions.some((region) => {
-        if (region.shape !== "rect" || region.points.length < 4) return false;
-        const [rx, ry, rw, rh] = region.points;
-        return (
-          token.x >= rx &&
-          token.x <= rx + rw &&
-          token.y >= ry &&
-          token.y <= ry + rh
-        );
-      });
+      const insideHiddenFog = hiddenRegions.some(
+        (box) =>
+          token.x >= box.minX &&
+          token.x <= box.maxX &&
+          token.y >= box.minY &&
+          token.y <= box.maxY
+      );
       if (insideHiddenFog) return false;
 
       if (!hasTileGeometryByScene.get(token.sceneId)) {
@@ -358,7 +362,7 @@ export function projectTabletopStateForViewer(input: {
 
       const visibleTiles = revealedByScene.get(token.sceneId);
       if (!visibleTiles) return true;
-      const scene = source.scenes.find((item) => item.id === token.sceneId);
+      const scene = scenesById.get(token.sceneId);
       if (!scene) return false;
       const tileX = Math.floor(token.x / scene.map.config.gridSize);
       const tileY = Math.floor(token.y / scene.map.config.gridSize);

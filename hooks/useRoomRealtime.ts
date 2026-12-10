@@ -1,6 +1,7 @@
 import { MutableRefObject, useEffect } from "react";
 import { supabase } from "../supabase";
 import { Character, Log } from "../types";
+import { notify } from "../components/FeedbackProvider";
 import { mapCharacterRow, mergeCharacterRow } from "../utils/characterMapper";
 import {
   fetchLatestMessages,
@@ -64,29 +65,79 @@ export function getRealtimeReconnectDelayMs(attempt: number) {
   return RECONNECT_DELAYS_MS[index];
 }
 
+export function reconcileIncomingLog(previous: Log[], incoming: Log): Log[] {
+  const existingByIdIndex = previous.findIndex((item) => item.id === incoming.id);
+  if (existingByIdIndex >= 0) {
+    const next = [...previous];
+    next[existingByIdIndex] = incoming;
+    return next;
+  }
+
+  if (incoming.clientMutationId) {
+    const optimisticIndex = previous.findIndex(
+      (item) => item.clientMutationId === incoming.clientMutationId
+    );
+    if (optimisticIndex >= 0) {
+      const next = [...previous];
+      next[optimisticIndex] = incoming;
+      return next;
+    }
+  }
+
+  return [...previous, incoming];
+}
+
 export function mergeFetchedLogs(previous: Log[], incoming: Log[]): Log[] {
   if (incoming.length === 0) return previous;
   if (previous.length === 0) return incoming;
 
   const incomingById = new Map(incoming.map((item) => [item.id, item]));
-  const merged = previous.map((item) => incomingById.get(item.id) || item);
-  const existingIds = new Set(previous.map((item) => item.id));
-
-  let hasAdditions = false;
+  const incomingByMutationId = new Map<string, Log>();
   for (const item of incoming) {
-    if (!existingIds.has(item.id)) {
-      merged.push(item);
-      hasAdditions = true;
+    if (item.clientMutationId) {
+      incomingByMutationId.set(item.clientMutationId, item);
     }
   }
 
-  if (!hasAdditions) {
+  let changed = false;
+  const matchedIncomingIds = new Set<string>();
+  const merged = previous.map((item) => {
+    const byId = incomingById.get(item.id);
+    if (byId) {
+      matchedIncomingIds.add(byId.id);
+      return byId;
+    }
+    if (item.clientMutationId) {
+      const byMutation = incomingByMutationId.get(item.clientMutationId);
+      if (byMutation) {
+        matchedIncomingIds.add(byMutation.id);
+        changed = true;
+        return byMutation;
+      }
+    }
+    return item;
+  });
+
+  for (const item of incoming) {
+    if (!matchedIncomingIds.has(item.id)) {
+      merged.push(item);
+      changed = true;
+    }
+  }
+
+  if (!changed) {
     return previous;
   }
 
+  // Schwartzian precomputation avoids repeated O(N log N) Date.parse() inside comparator
+  const timestampById = new Map<string, number>();
+  for (const item of merged) {
+    timestampById.set(item.id, item.createdAt ? Date.parse(item.createdAt) : 0);
+  }
+
   return merged.sort((a, b) => {
-    const aTime = a.createdAt ? Date.parse(a.createdAt) : 0;
-    const bTime = b.createdAt ? Date.parse(b.createdAt) : 0;
+    const aTime = timestampById.get(a.id) ?? 0;
+    const bTime = timestampById.get(b.id) ?? 0;
     if (aTime !== bTime) return aTime - bTime;
     return a.id.localeCompare(b.id);
   });
@@ -228,7 +279,7 @@ export function useRoomRealtime({
             const msg = payload.new as any;
 
             if (isKickMessageForUser(msg, userId)) {
-              alert("你已被移出房间");
+              notify("你已被移出房间", { tone: "warning" });
               onKicked();
               return;
             }
@@ -295,7 +346,7 @@ export function useRoomRealtime({
           },
           () => {
             if (!lifecycle.isActive()) return;
-            alert("房间已被房主解散");
+            notify("房间已被房主解散", { tone: "warning" });
             onRoomDeleted();
           }
         )
@@ -453,10 +504,7 @@ export function createRoomRealtimeAdapter(input: {
       input.replaceLogs((previous) => mergeFetchedLogs(previous, logs));
     },
     appendLog: (log) => {
-      input.replaceLogs((previous) => {
-        if (previous.some((item) => item.id === log.id)) return previous;
-        return [...previous, log];
-      });
+      input.replaceLogs((previous) => reconcileIncomingLog(previous, log));
     },
     removeLog: (logId) => {
       input.replaceLogs((previous) => previous.filter((log) => log.id !== logId));

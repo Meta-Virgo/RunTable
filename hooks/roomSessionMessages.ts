@@ -44,6 +44,61 @@ interface RoomMessageContext {
   activeCharId: string;
 }
 
+export interface OptimisticRoomMessageHooks {
+  characters: Character[];
+  userNickname: string;
+  onOptimisticAppend: (optimisticLog: Log) => void;
+  onSendSuccess?: (clientMutationId: string) => void;
+  onSendFailure: (clientMutationId: string, errorMessage: string) => void;
+}
+
+let optimisticMutationSeq = 0;
+
+export function createClientMutationId() {
+  return `client-${Date.now()}-${++optimisticMutationSeq}-${Math.random()
+    .toString(36)
+    .slice(2, 7)}`;
+}
+
+export function buildOptimisticRoomLog(input: {
+  clientMutationId: string;
+  userId: string;
+  characterId: string | null;
+  characters: Character[];
+  userNickname: string;
+  type: Log["type"];
+  content: string;
+  recipientId?: string | null;
+  meta?: Record<string, any>;
+  nowIso?: string;
+}): Log {
+  const createdAt = input.nowIso || new Date().toISOString();
+  const character = input.characterId
+    ? input.characters.find((item) => item.id === input.characterId)
+    : null;
+
+  return {
+    id: `optimistic:${input.clientMutationId}`,
+    clientMutationId: input.clientMutationId,
+    deliveryStatus: "sending",
+    timestamp: new Date(createdAt).toLocaleTimeString([], {
+      hour: "2-digit",
+      minute: "2-digit",
+    }),
+    createdAt,
+    userId: input.userId,
+    charId: input.characterId || "pc",
+    charName: character ? character.name : input.userNickname || "守秘人",
+    charRole: character ? character.role || "调查员" : "Keeper",
+    charAvatar: character ? character.avatar_url : null,
+    type: input.type,
+    content: input.content,
+    isMine: true,
+    recipientId: input.recipientId ?? null,
+    quote: input.meta?.quote,
+  };
+}
+
 export async function sendRoomSessionLog(input: {
   context: RoomMessageContext;
   type: Log["type"];
@@ -52,6 +107,7 @@ export async function sendRoomSessionLog(input: {
   recipientId?: string | null;
   meta?: Record<string, any>;
   addMessage: AddRoomMessage;
+  optimistic?: OptimisticRoomMessageHooks;
 }) {
   if (!input.content.trim() || !input.context.roomId || !input.context.userId) {
     return;
@@ -60,6 +116,34 @@ export async function sendRoomSessionLog(input: {
   const targetId = input.customCharId || input.context.activeCharId;
   const characterId = targetId === "pc" ? null : targetId;
 
+  let clientMutationId: string | undefined;
+  let nextMeta = input.meta;
+
+  if (input.optimistic) {
+    clientMutationId =
+      typeof input.meta?.clientMutationId === "string"
+        ? input.meta.clientMutationId
+        : createClientMutationId();
+    nextMeta = {
+      ...(input.meta || {}),
+      clientMutationId,
+    };
+
+    input.optimistic.onOptimisticAppend(
+      buildOptimisticRoomLog({
+        clientMutationId,
+        userId: input.context.userId,
+        characterId,
+        characters: input.optimistic.characters,
+        userNickname: input.optimistic.userNickname,
+        type: input.type,
+        content: input.content,
+        recipientId: input.recipientId,
+        meta: nextMeta,
+      })
+    );
+  }
+
   const { error } = await input.addMessage({
     roomId: input.context.roomId,
     userId: input.context.userId,
@@ -67,11 +151,22 @@ export async function sendRoomSessionLog(input: {
     type: input.type,
     content: input.content,
     recipientId: input.recipientId,
-    meta: input.meta,
+    meta: nextMeta,
   });
 
   if (error) {
     console.error("Failed to send message:", error);
+    if (input.optimistic && clientMutationId) {
+      input.optimistic.onSendFailure(
+        clientMutationId,
+        error.message || "消息发送失败，请重试"
+      );
+    }
+    return;
+  }
+
+  if (input.optimistic && clientMutationId) {
+    input.optimistic.onSendSuccess?.(clientMutationId);
   }
 }
 

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { supabase } from "../supabase";
 import { Button, Input, Modal, cn } from "./UI";
+import { notify } from "./FeedbackProvider";
 import { LogIn, UserPlus, AlertCircle, ArrowLeft } from "lucide-react";
 
 type LoginMode = "login" | "signup" | "forgot";
@@ -120,7 +121,7 @@ export const LoginPanel: React.FC<LoginPanelProps> = ({
         },
       });
       if (error) throw error;
-      alert("注册成功！请检查您的邮箱进行验证。");
+      notify("注册成功！请检查您的邮箱进行验证。", { tone: "success" });
       setCooldown(60); // Start 60s cooldown
       setMode("login"); // Switch back to login
     } catch (err: any) {

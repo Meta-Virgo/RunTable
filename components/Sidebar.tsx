@@ -22,6 +22,7 @@ import {
   useIsSpeaking,
 } from "@livekit/components-react";
 import { cn } from "./UI";
+import { notify } from "./FeedbackProvider";
 import { Character } from "../types";
 import type { RoomMemberPanelItem } from "../services/roomMembers";
 
@@ -112,9 +113,11 @@ const MicrophoneButton = ({ isOpen }: { isOpen: boolean }) => {
         error.message?.includes("device") ||
         error.message?.includes("权限")
       ) {
-        alert("无法开启麦克风：权限被拒绝。");
+        notify("无法开启麦克风：权限被拒绝。", { tone: "warning" });
       } else {
-        alert("麦克风开启失败: " + (error.message || "未知错误"));
+        notify("麦克风开启失败: " + (error.message || "未知错误"), {
+          tone: "error",
+        });
       }
     }
   };

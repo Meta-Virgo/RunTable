@@ -100,7 +100,7 @@ export function deriveRoomAuthority({
 
   return {
     role: isLegacyKeeper ? "keeper" : "player",
-    membershipStatus: membership?.status || "unknown",
+    membershipStatus: "unknown",
     isKP: isLegacyKeeper,
     canManageRoom: isLegacyKeeper,
     activeCharacterId: isLegacyKeeper ? "pc" : requestedCharacterId,
@@ -162,10 +162,16 @@ export function buildRoomMemberPanelItems({
       };
     })
     .sort((a, b) => {
-      if (a.role === b.role) return a.displayName.localeCompare(b.displayName);
-      if (a.role === "keeper") return -1;
-      if (b.role === "keeper") return 1;
-      return 0;
+      const roleOrder: Record<RoomMemberRole, number> = {
+        keeper: 0,
+        player: 1,
+        observer: 2,
+      };
+      const roleDiff = roleOrder[a.role] - roleOrder[b.role];
+      if (roleDiff !== 0) return roleDiff;
+      const nameDiff = a.displayName.localeCompare(b.displayName);
+      if (nameDiff !== 0) return nameDiff;
+      return a.userId.localeCompare(b.userId);
     });
 }
 

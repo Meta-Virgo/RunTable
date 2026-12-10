@@ -200,4 +200,11 @@
   .square-markdown-comment > * + * {
     margin-top: 0.35rem;
   }
+
+  @media (prefers-reduced-motion: reduce) {
+    .animate-dice-crit-success,
+    .animate-dice-crit-failure {
+      animation: none !important;
+    }
+  }
 }
