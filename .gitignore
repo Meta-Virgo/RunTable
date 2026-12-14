@@ -13,6 +13,8 @@ dist-ssr
 *.local
 .env.*
 !.env.example
+supabase/.env*
+!supabase/.env.example
 .vercel
 supabase/.temp
 

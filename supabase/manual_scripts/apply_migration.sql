@@ -1,3 +1,14 @@
+-- ============================================================================
+-- [DEPRECATED / DO NOT RUN IN PRODUCTION]
+-- Historical pre-CLI manual script with outdated permissive RLS policies
+-- (including direct client INSERT/UPDATE on daily_activities).
+-- All schema changes are managed via supabase/migrations/.
+-- ============================================================================
+DO $$
+BEGIN
+  RAISE EXCEPTION '[DEPRECATED / DO NOT RUN IN PRODUCTION] apply_migration.sql is blocked to prevent RLS downgrade. Use supabase/migrations/ instead.';
+END $$;
+
 -- 1. Add level and experience columns to profiles
 ALTER TABLE public.profiles 
 ADD COLUMN IF NOT EXISTS level INT DEFAULT 1,

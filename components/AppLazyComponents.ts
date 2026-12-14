@@ -1,77 +1,65 @@
-import { lazy } from "react";
+import { lazyWithRetry } from "../utils/lazyWithRetry";
 
-export const Home = lazy(() =>
+export const Home = lazyWithRetry(() =>
   import("./Home").then((module) => ({ default: module.Home }))
 );
 
-export const Sidebar = lazy(() =>
+export const Sidebar = lazyWithRetry(() =>
   import("./Sidebar").then((module) => ({ default: module.Sidebar }))
 );
 
-export const ChatArea = lazy(() =>
+export const ChatArea = lazyWithRetry(() =>
   import("./ChatArea").then((module) => ({ default: module.ChatArea }))
 );
 
-export const Dashboard = lazy(() =>
+export const Dashboard = lazyWithRetry(() =>
   import("./Dashboard").then((module) => ({ default: module.Dashboard }))
 );
 
-export const MusicPlayer = lazy(() =>
+export const MusicPlayer = lazyWithRetry(() =>
   import("./MusicPlayer").then((module) => ({ default: module.MusicPlayer }))
 );
 
-export const RoomTools = lazy(() =>
+export const RoomTools = lazyWithRetry(() =>
   import("./RoomTools").then((module) => ({ default: module.RoomTools }))
 );
 
-export const RoomSceneView = lazy(() =>
+export const RoomSceneView = lazyWithRetry(() =>
   import("./RoomSceneView").then((module) => ({
     default: module.RoomSceneView,
   }))
 );
 
-export const ModuleModal = lazy(() =>
+export const ModuleModal = lazyWithRetry(() =>
   import("./modals/ModuleModal").then((module) => ({
     default: module.ModuleModal,
   }))
 );
 
-export const CharacterModal = lazy(() =>
+export const CharacterModal = lazyWithRetry(() =>
   import("./modals/CharacterModal").then((module) => ({
     default: module.CharacterModal,
   }))
 );
 
-export const StatusModal = lazy(() =>
+export const StatusModal = lazyWithRetry(() =>
   import("./modals/StatusModal").then((module) => ({
     default: module.StatusModal,
   }))
 );
 
-export const StoryModal = lazy(() =>
+export const StoryModal = lazyWithRetry(() =>
   import("./modals/StoryModal").then((module) => ({ default: module.StoryModal }))
 );
 
-export const ConclusionModal = lazy(() =>
+export const ConclusionModal = lazyWithRetry(() =>
   import("./modals/ConclusionModal").then((module) => ({
     default: module.ConclusionModal,
   }))
 );
 
-export const LiveKitRoom = lazy(() =>
-  import("@livekit/components-react").then((module) => ({
-    default: module.LiveKitRoom,
-  }))
-);
-
-export const RoomAudioRenderer = lazy(() =>
-  import("@livekit/components-react").then((module) => ({
-    default: module.RoomAudioRenderer,
-  }))
-);
-
-export const StartAudio = lazy(() =>
-  import("@livekit/components-react").then((module) => ({
-    default: module.StartAudio,
+export const VoiceRoomShell = lazyWithRetry(() =>
+  import("./voice/VoiceRoomShell").then((module) => ({
+    default: module.VoiceRoomShell,
   }))
 );

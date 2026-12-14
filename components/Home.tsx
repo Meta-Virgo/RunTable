@@ -10,11 +10,8 @@ import {
   ArrowUp,
   X,
 } from "lucide-react";
-import { CharacterModal } from "./modals/CharacterModal";
 import { AvatarUpload } from "./AvatarUpload";
 import { CoverImageUpload } from "./CoverImageUpload";
-import { Friends } from "./Friends";
-import { Messages } from "./Messages";
 import { fetchModuleTemplates } from "../services/moduleMarketplace";
 import { useLobbyCatalog } from "../hooks/useLobbyCatalog";
 import { useHomeProfileData } from "../hooks/useHomeProfileData";
@@ -27,8 +24,6 @@ import {
 } from "./home/HomeNavigation";
 import { HomeHistoryModal } from "./home/HomeHistoryModal";
 import { HomeLobbyView } from "./home/HomeLobbyView";
-import { HomeAccountViews } from "./home/HomeAccountViews";
-import { ModuleMarketplace } from "./moduleMarketplace/ModuleMarketplace";
 import {
   CharacterCardSkeleton,
   FeedSkeletonList,
@@ -40,9 +35,38 @@ import {
 } from "../services/rooms";
 import { getCurrentUser } from "../services/auth";
 import { useSquareNotifications } from "../hooks/useSquareNotifications";
+import { INITIAL_CHAR_STATE } from "../constants/appState";
+import { lazyWithRetry } from "../utils/lazyWithRetry";
 
-const Square = React.lazy(() =>
+const Square = lazyWithRetry(() =>
   import("./Square").then((module) => ({ default: module.Square }))
+);
+const ModuleMarketplace = lazyWithRetry(() =>
+  import("./moduleMarketplace/ModuleMarketplace").then((module) => ({
+    default: module.ModuleMarketplace,
+  }))
+);
+const HomeAccountViews = lazyWithRetry(() =>
+  import("./home/HomeAccountViews").then((module) => ({
+    default: module.HomeAccountViews,
+  }))
+);
+const Friends = lazyWithRetry(() =>
+  import("./Friends").then((module) => ({ default: module.Friends }))
+);
+const Messages = lazyWithRetry(() =>
+  import("./Messages").then((module) => ({ default: module.Messages }))
+);
+const CharacterModal = lazyWithRetry(() =>
+  import("./modals/CharacterModal").then((module) => ({
+    default: module.CharacterModal,
+  }))
+);
+
+const LazyTabFallback: React.FC = () => (
+  <div className="space-y-4 py-6">
+    <FeedSkeletonList count={2} />
+  </div>
 );
 
 interface HomeProps {
@@ -65,33 +89,6 @@ interface HomeProps {
     dailyActivity: any;
   };
 }
-
-const INITIAL_CHAR_STATE: Character = {
-  id: "",
-  name: "",
-  role: "调查员",
-  job: "",
-  age: "",
-  sex: "",
-  str: 50,
-  con: 50,
-  siz: 50,
-  dex: 50,
-  app: 50,
-  int: 50,
-  pow: 50,
-  edu: 50,
-  luck: 50,
-  hp: 10,
-  san: 50,
-  mp: 10,
-  notes: "",
-  type: "investigator",
-  backstory: "",
-  skills: {},
-  items: [],
-  spells: [],
-};
 
 export const Home: React.FC<HomeProps> = ({
   onJoinRoom,
@@ -597,13 +594,15 @@ export const Home: React.FC<HomeProps> = ({
                 }}
               />
             ) : activeTab === "modules" ? (
-              <ModuleMarketplace
-                isAuthenticated={isAuthenticated}
-                currentUserId={currentUserId}
-                onLoginRequest={requestLogin}
-                onJoinRoom={onJoinRoom}
-                onRoomCreated={refreshRooms}
-              />
+              <Suspense fallback={<LazyTabFallback />}>
+                <ModuleMarketplace
+                  isAuthenticated={isAuthenticated}
+                  currentUserId={currentUserId}
+                  onLoginRequest={requestLogin}
+                  onJoinRoom={onJoinRoom}
+                  onRoomCreated={refreshRooms}
+                />
+              </Suspense>
             ) : activeTab === "characters" ? (
               <div className="space-y-6">
                 <div className="flex justify-between items-center">
@@ -701,34 +700,37 @@ export const Home: React.FC<HomeProps> = ({
                 </div>
               </div>
             ) : activeTab === "friends" ? (
-              <Friends
-                currentUser={
-                  currentUserId
-                    ? {
-                        id: currentUserId,
-                        nickname: userNickname,
-                        bio: userBio,
-                        user_code: userCode || undefined,
-                        created_at: userCreatedAt || "",
-                        is_vip: isVip,
-                        avatar_url: userAvatar,
-                      }
-                    : null
-                }
-                onOpenDirectMessage={(profile) => {
-                  setMessageCenterPane("social");
-                  setActiveTab("notifications");
-                  window.setTimeout(() => {
-                    window.dispatchEvent(
-                      new CustomEvent("runtable:open-direct-message", {
-                        detail: { userId: profile.id },
-                      })
-                    );
-                  }, 0);
-                }}
-              />
+              <Suspense fallback={<LazyTabFallback />}>
+                <Friends
+                  currentUser={
+                    currentUserId
+                      ? {
+                          id: currentUserId,
+                          nickname: userNickname,
+                          bio: userBio,
+                          user_code: userCode || undefined,
+                          created_at: userCreatedAt || "",
+                          is_vip: isVip,
+                          avatar_url: userAvatar,
+                        }
+                      : null
+                  }
+                  onOpenDirectMessage={(profile) => {
+                    setMessageCenterPane("social");
+                    setActiveTab("notifications");
+                    window.setTimeout(() => {
+                      window.dispatchEvent(
+                        new CustomEvent("runtable:open-direct-message", {
+                          detail: { userId: profile.id },
+                        })
+                      );
+                    }, 0);
+                  }}
+                />
+              </Suspense>
             ) : (
-              <HomeAccountViews
+              <Suspense fallback={<LazyTabFallback />}>
+                <HomeAccountViews
                 activeTab={
                   activeTab === "settings"
                     ? "settings"
@@ -780,9 +782,10 @@ export const Home: React.FC<HomeProps> = ({
                 }}
                 onSaveProfile={handleUpdateProfile}
                 onResetProfile={handleResetProfileForm}
-                onChangePassword={handleChangePassword}
-                onShowHistory={() => setShowHistoryModal(true)}
-              />
+                  onChangePassword={handleChangePassword}
+                  onShowHistory={() => setShowHistoryModal(true)}
+                />
+              </Suspense>
             )}
           </div>
         </div>
@@ -862,17 +865,19 @@ export const Home: React.FC<HomeProps> = ({
       )}
 
       {showCharModal && (
-        <CharacterModal
-          initialData={editingChar || INITIAL_CHAR_STATE}
-          isEditing={!!editingChar}
-          onSave={handleSaveCharacter}
-          onDelete={
-            editingChar
-              ? () => handleDeleteCharacter(editingChar.id)
-              : undefined
-          }
-          onClose={() => setShowCharModal(false)}
-        />
+        <Suspense fallback={null}>
+          <CharacterModal
+            initialData={editingChar || INITIAL_CHAR_STATE}
+            isEditing={!!editingChar}
+            onSave={handleSaveCharacter}
+            onDelete={
+              editingChar
+                ? () => handleDeleteCharacter(editingChar.id)
+                : undefined
+            }
+            onClose={() => setShowCharModal(false)}
+          />
+        </Suspense>
       )}
 
       <HomeHistoryModal
@@ -938,51 +943,53 @@ export const Home: React.FC<HomeProps> = ({
               </button>
             </div>
             <div className="flex-1 overflow-y-auto p-4 custom-scrollbar">
-              {socialDrawerTab === "friends" ? (
-                <Friends
-                  currentUser={
-                    currentUserId
-                      ? {
-                          id: currentUserId,
-                          nickname: userNickname,
-                          bio: userBio,
-                          user_code: userCode || undefined,
-                          created_at: userCreatedAt || "",
-                          is_vip: isVip,
-                          avatar_url: userAvatar,
-                        }
-                      : null
-                  }
-                  onOpenDirectMessage={(profile) => {
-                    setSocialDrawerTab("messages");
-                    window.setTimeout(() => {
-                      window.dispatchEvent(
-                        new CustomEvent("runtable:open-direct-message", {
-                          detail: { userId: profile.id },
-                        })
-                      );
-                    }, 0);
-                  }}
-                />
-              ) : (
-                <Messages
-                  currentUserId={currentUserId}
-                  myCharacters={myCharacters}
-                  initialInviteToken={pendingInviteToken}
-                  onLoginRequest={requestLogin}
-                  onJoinRoom={(roomId, charId, password, isRestoring, inv) => {
-                    setShowSocialDrawer(false);
-                    onJoinRoom(roomId, charId, password, isRestoring, inv);
-                  }}
-                  onInviteTokenHandled={() => {
-                    setPendingInviteToken(null);
-                    const url = new URL(window.location.href);
-                    url.searchParams.delete("room_invite");
-                    window.history.replaceState(null, "", url);
-                    void socialBadges.refresh();
-                  }}
-                />
-              )}
+              <Suspense fallback={<LazyTabFallback />}>
+                {socialDrawerTab === "friends" ? (
+                  <Friends
+                    currentUser={
+                      currentUserId
+                        ? {
+                            id: currentUserId,
+                            nickname: userNickname,
+                            bio: userBio,
+                            user_code: userCode || undefined,
+                            created_at: userCreatedAt || "",
+                            is_vip: isVip,
+                            avatar_url: userAvatar,
+                          }
+                        : null
+                    }
+                    onOpenDirectMessage={(profile) => {
+                      setSocialDrawerTab("messages");
+                      window.setTimeout(() => {
+                        window.dispatchEvent(
+                          new CustomEvent("runtable:open-direct-message", {
+                            detail: { userId: profile.id },
+                          })
+                        );
+                      }, 0);
+                    }}
+                  />
+                ) : (
+                  <Messages
+                    currentUserId={currentUserId}
+                    myCharacters={myCharacters}
+                    initialInviteToken={pendingInviteToken}
+                    onLoginRequest={requestLogin}
+                    onJoinRoom={(roomId, charId, password, isRestoring, inv) => {
+                      setShowSocialDrawer(false);
+                      onJoinRoom(roomId, charId, password, isRestoring, inv);
+                    }}
+                    onInviteTokenHandled={() => {
+                      setPendingInviteToken(null);
+                      const url = new URL(window.location.href);
+                      url.searchParams.delete("room_invite");
+                      window.history.replaceState(null, "", url);
+                      void socialBadges.refresh();
+                    }}
+                  />
+                )}
+              </Suspense>
             </div>
           </aside>
         </div>

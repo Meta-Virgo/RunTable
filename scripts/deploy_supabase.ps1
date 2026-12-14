@@ -22,19 +22,35 @@ function Invoke-Supabase {
     }
 }
 
-function Read-DotEnvValue {
-    param([Parameter(Mandatory = $true)][string]$Name)
+function Read-EnvFileValue {
+    param(
+        [Parameter(Mandatory = $true)][string]$FilePath,
+        [Parameter(Mandatory = $true)][string]$Name
+    )
 
-    if (!(Test-Path ".env")) {
+    if (!(Test-Path $FilePath)) {
         return $null
     }
 
-    $line = Get-Content ".env" | Where-Object { $_ -match "^\s*$([regex]::Escape($Name))\s*=" } | Select-Object -First 1
+    $line = Get-Content $FilePath | Where-Object { $_ -match "^\s*$([regex]::Escape($Name))\s*=" } | Select-Object -First 1
     if (!$line) {
         return $null
     }
 
     return ($line -replace "^\s*$([regex]::Escape($Name))\s*=\s*", "").Trim().Trim('"').Trim("'")
+}
+
+function Resolve-SecretValue {
+    param([Parameter(Mandatory = $true)][string]$Name)
+
+    $value = [Environment]::GetEnvironmentVariable($Name)
+    if (!$value) {
+        $value = Read-EnvFileValue -FilePath "supabase/.env.local" -Name $Name
+    }
+    if (!$value) {
+        $value = Read-EnvFileValue -FilePath ".env" -Name $Name
+    }
+    return $value
 }
 
 if (!$SkipLogin) {
@@ -47,11 +63,8 @@ Invoke-Supabase link --project-ref $ProjectRef
 
 $secretsToSet = @()
 
-foreach ($secretName in @("DEEPSEEK_API_KEY", "DEEPSEEK_MODEL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET", "APP_ORIGIN")) {
-    $value = [Environment]::GetEnvironmentVariable($secretName)
-    if (!$value) {
-        $value = Read-DotEnvValue $secretName
-    }
+foreach ($secretName in @("AI_API_URL", "AI_API_KEY", "DEEPSEEK_API_KEY", "DEEPSEEK_MODEL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET", "APP_ORIGIN")) {
+    $value = Resolve-SecretValue $secretName
     if ($value -and $value -notmatch "^replace_with_") {
         $secretsToSet += "$secretName=$value"
     }
@@ -61,7 +74,7 @@ if ($secretsToSet.Count -gt 0) {
     Write-Host "Setting Supabase Edge Function secrets..."
     Invoke-Supabase secrets set @secretsToSet
 } else {
-    Write-Host "Skipping Edge Function secrets. Set DEEPSEEK_API_KEY / LIVEKIT_API_KEY / LIVEKIT_API_SECRET in env or .env, then rerun."
+    Write-Host "Skipping Edge Function secrets. Set secrets in process env or supabase/.env.local, then rerun."
 }
 
 if (!$SkipDbPush) {

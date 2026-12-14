@@ -19,10 +19,14 @@ import type {
 } from "../../types";
 import { Button, Input, Modal, Textarea, cn } from "../UI";
 import { CoverImageUpload } from "../CoverImageUpload";
-import {
-  getModuleSceneFormFromTabletopState,
-  ModuleSceneCanvasEditor,
-} from "./ModuleSceneCanvasEditor";
+import { getModuleSceneFormFromTabletopState } from "./moduleSceneModel";
+import { lazyWithRetry } from "../../utils/lazyWithRetry";
+
+const ModuleSceneCanvasEditor = lazyWithRetry(() =>
+  import("./ModuleSceneCanvasEditor").then((module) => ({
+    default: module.ModuleSceneCanvasEditor,
+  }))
+);
 import {
   buildModuleSceneCharacters,
   buildUserModuleTemplateInput,
@@ -271,12 +275,21 @@ export const UserModuleUploadDialog: React.FC<UserModuleUploadDialogProps> = ({
           className="max-w-7xl"
         >
           <div className="max-h-[calc(90vh-5rem)] overflow-y-auto p-5 custom-scrollbar md:p-6">
-            <ModuleSceneCanvasEditor
-              value={form.sceneTabletopState}
-              onChange={(state) => updateForm("sceneTabletopState", state)}
-              characters={moduleSceneCharacters}
-              disabled={isWorking}
-            />
+            <React.Suspense
+              fallback={
+                <div className="flex h-[32rem] items-center justify-center gap-2 text-sm text-dicecho-muted">
+                  <Loader2 size={16} className="animate-spin" />
+                  <span>正在加载场景画布编辑器...</span>
+                </div>
+              }
+            >
+              <ModuleSceneCanvasEditor
+                value={form.sceneTabletopState}
+                onChange={(state) => updateForm("sceneTabletopState", state)}
+                characters={moduleSceneCharacters}
+                disabled={isWorking}
+              />
+            </React.Suspense>
           </div>
         </Modal>
       )}

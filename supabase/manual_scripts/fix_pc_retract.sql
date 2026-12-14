@@ -1,3 +1,13 @@
+-- ============================================================================
+-- [DEPRECATED / DO NOT RUN IN PRODUCTION]
+-- Historical policy patch superseded by supabase/migrations/20260603000000_add_room_members.sql.
+-- Running this script would add a duplicate permissive DELETE policy on public.messages.
+-- ============================================================================
+DO $$
+BEGIN
+  RAISE EXCEPTION '[DEPRECATED / DO NOT RUN IN PRODUCTION] fix_pc_retract.sql is blocked to prevent RLS downgrade. Use supabase/migrations/ instead.';
+END $$;
+
 -- 修复 PC 无法撤回消息的问题
 -- 请在 Supabase SQL Editor 中运行此脚本
 

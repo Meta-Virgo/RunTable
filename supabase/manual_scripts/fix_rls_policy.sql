@@ -1,3 +1,13 @@
+-- ============================================================================
+-- [DEPRECATED / DO NOT RUN IN PRODUCTION]
+-- Historical RLS patch superseded by supabase/migrations/20261214000000_harden_security_boundaries.sql.
+-- Running this script would downgrade public.characters UPDATE RLS security.
+-- ============================================================================
+DO $$
+BEGIN
+  RAISE EXCEPTION '[DEPRECATED / DO NOT RUN IN PRODUCTION] fix_rls_policy.sql is blocked to prevent RLS downgrade. Use supabase/migrations/ instead.';
+END $$;
+
 -- Fix RLS policy to allow KP to remove characters (set room_id to NULL)
 -- ERROR: new row violates row-level security policy for table "characters"
 -- Reason: The default WITH CHECK policy (inherited from USING) fails when room_id becomes NULL because the KP is no longer linked to the character via the room.

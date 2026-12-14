@@ -67,12 +67,15 @@ Follow these instructions to get a copy of the project running on your local mac
    ```
 
 3. **Environment Setup**
-   Create a `.env` file in the root directory and add your Supabase credentials:
+   Create a `.env` file in the root directory from `.env.example` for public client `VITE_*` variables only:
 
    ```env
    VITE_SUPABASE_URL=your_supabase_project_url
    VITE_SUPABASE_ANON_KEY=your_supabase_anon_key
+   VITE_LIVEKIT_URL=your_livekit_ws_url
    ```
+
+   Keep backend & Edge Function secrets isolated in `supabase/.env.local` (copied from `supabase/.env.example`), never in client-facing `VITE_*` variables.
 
 4. **Database & Edge Functions Setup**
    Run `.\scripts\deploy_supabase.ps1` (or `supabase db push` + `supabase functions deploy`) to apply all migrations under `supabase/migrations/` and deploy the Edge Functions (`ask-ai`, `livekit-token`, `music-proxy`).
@@ -87,13 +90,16 @@ Follow these instructions to get a copy of the project running on your local mac
 
 ```bash
 RunTable/
-├── components/       # Reusable React components
+├── components/       # Reusable React components & lazy-loaded feature shells
 │   ├── ChatArea.tsx  # Chat interface and logic
 │   ├── Dashboard.tsx # Main user dashboard
 │   ├── Sidebar.tsx   # Navigation sidebar
+│   ├── voice/        # Lazy-loaded LiveKit voice room shell & controls
 │   └── ...
+├── supabase/
+│   ├── migrations/   # Authoritative PostgreSQL schema & RLS migrations
+│   └── functions/    # Edge Functions (ask-ai, livekit-token, music-proxy)
 ├── App.tsx           # Main application entry
-├── db_schema.sql     # Database schema for Supabase
 ├── supabase.ts       # Supabase client configuration
 ├── types.ts          # TypeScript type definitions
 └── ...
@@ -171,12 +177,15 @@ This project is intended for educational and personal use.
    ```
 
 3. **环境配置**
-   在根目录创建 `.env` 文件，并添加您的 Supabase 凭证：
+   在根目录参考 `.env.example` 创建 `.env` 文件，仅放置公开客户端 `VITE_*` 变量：
 
    ```env
    VITE_SUPABASE_URL=your_supabase_project_url
    VITE_SUPABASE_ANON_KEY=your_supabase_anon_key
+   VITE_LIVEKIT_URL=your_livekit_ws_url
    ```
+
+   后端与 Edge Functions 密钥请隔离放置在 `supabase/.env.local`（参考 `supabase/.env.example`），切勿写入客户端 `VITE_*` 环境变量。
 
 4. **数据库与 Edge Functions 设置**
    运行 `.\scripts\deploy_supabase.ps1`（或 `supabase db push` 与 `supabase functions deploy`），应用 `supabase/migrations/` 中的全部迁移并部署 Edge Functions（`ask-ai`、`livekit-token`、`music-proxy`）。
@@ -191,13 +200,16 @@ This project is intended for educational and personal use.
 
 ```bash
 RunTable/
-├── components/       # 可复用的 React 组件
+├── components/       # 可复用的 React 组件与按需懒加载模块
 │   ├── ChatArea.tsx  # 聊天界面与逻辑
 │   ├── Dashboard.tsx # 主仪表盘
 │   ├── Sidebar.tsx   # 侧边导航栏
+│   ├── voice/        # 仅语音房按需加载的 LiveKit 壳层与控制组件
 │   └── ...
+├── supabase/
+│   ├── migrations/   # 权威 PostgreSQL 表结构与 RLS 迁移脚本
+│   └── functions/    # Edge Functions（ask-ai、livekit-token、music-proxy）
 ├── App.tsx           # 主应用入口
-├── db_schema.sql     # Supabase 数据库结构定义
 ├── supabase.ts       # Supabase 客户端配置
 ├── types.ts          # TypeScript 类型定义
 └── ...

@@ -10,7 +10,6 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { notify } from "./components/FeedbackProvider";
 import { RoomHeader } from "./components/RoomHeader";
 import { cn } from "./components/UI";
-import "@livekit/components-styles";
 import { Character } from "./types";
 import {
   CharacterModal,
@@ -18,16 +17,14 @@ import {
   ConclusionModal,
   Dashboard,
   Home,
-  LiveKitRoom,
   ModuleModal,
   MusicPlayer,
-  RoomAudioRenderer,
   RoomSceneView,
   RoomTools,
   Sidebar,
-  StartAudio,
   StatusModal,
   StoryModal,
+  VoiceRoomShell,
 } from "./components/AppLazyComponents";
 import {
   INITIAL_CHAR_STATE,
@@ -161,7 +158,9 @@ const App: React.FC = () => {
   // ✅ 初始化为空数组/空对象，不再使用 DEFAULT_DATA
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [isMobile, setIsMobile] = useState(false);
-  const globalOnlineUsers = useGlobalPresence(session?.user?.id);
+  const globalOnlineUsers = useGlobalPresence(session?.user?.id, {
+    syncEnabled: !currentRoomId,
+  });
   const [globalMute, setGlobalMute] = useState(false);
   const [localMusicVolume, setLocalMusicVolumeState] =
     useState(readLocalMusicVolume);
@@ -727,53 +726,18 @@ const App: React.FC = () => {
   if (roomType === "voice") {
     return (
       <Suspense fallback={<LoadingScreen />}>
-        <LiveKitRoom
-          token={token || undefined}
+        <VoiceRoomShell
+          token={token}
           serverUrl={import.meta.env.VITE_LIVEKIT_URL}
-          connect={Boolean(token)}
-          options={{
-            disconnectOnPageLeave: false,
-          }}
-          connectOptions={{
-            maxRetries: 5,
-            peerConnectionTimeout: 30_000,
-            websocketTimeout: 30_000,
-          }}
-          audio={
-            voiceMicrophoneEnabled
-              ? {
-                  echoCancellation: true,
-                  noiseSuppression: true,
-                  autoGainControl: true,
-                }
-              : false
-          }
-          video={false}
-          data-lk-theme="default"
-          onConnected={() => {
-            markVoiceConnected();
-          }}
-          onDisconnected={() => {
-            if (isPageHidden) {
-              markVoiceReconnecting();
-              return;
-            }
-
-            markVoiceDisconnected("语音连接已断开，正在尝试保持当前房间连接。");
-          }}
-          onError={(error) => {
-            console.error("LiveKit Error:", error);
-            markVoiceError(error.message || "语音房间连接异常");
-          }}
+          microphoneEnabled={voiceMicrophoneEnabled}
+          isPageHidden={isPageHidden}
+          onConnected={markVoiceConnected}
+          onReconnecting={markVoiceReconnecting}
+          onDisconnected={markVoiceDisconnected}
+          onError={markVoiceError}
         >
           {appContent}
-          {token && (
-            <>
-              <RoomAudioRenderer />
-              <StartAudio label="点击开启声音" />
-            </>
-          )}
-        </LiveKitRoom>
+        </VoiceRoomShell>
       </Suspense>
     );
   }

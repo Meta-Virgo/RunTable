@@ -4,6 +4,7 @@ import {
   buildRemoteClueWallContent,
   mergeRoomClues,
   parseRemoteClueWallContent,
+  reconcileRoomCluesWithRemote,
 } from "./clueWallRepository";
 
 describe("clue wall repository model", () => {
@@ -53,5 +54,51 @@ describe("clue wall repository model", () => {
     expect(merged.map((item) => item.id)).toEqual(["c-3", "c-2", "c-1"]);
     expect(merged.find((item) => item.id === "c-1")?.visibility).toBe("revealed");
     expect(merged.find((item) => item.id === "c-2")?.status).toBe("deleted");
+  });
+
+  it("replaces player clues with server-authoritative remote clues when KP hides or deletes a clue", () => {
+    const revealedClue = updateClue(
+      makeClue("c-1", "2026-06-15T10:00:00.000Z"),
+      { visibility: "revealed", now: "2026-06-15T10:01:00.000Z" }
+    );
+    const remainingClue = updateClue(
+      makeClue("c-2", "2026-06-15T10:02:00.000Z"),
+      { visibility: "revealed", now: "2026-06-15T10:02:00.000Z" }
+    );
+
+    // KP hides c-1 -> get_room_clue_wall returns only c-2 for players.
+    const afterHide = reconcileRoomCluesWithRemote({
+      localClues: [remainingClue, revealedClue],
+      remoteClues: [remainingClue],
+      isKP: false,
+    });
+    expect(afterHide.clues.map((item) => item.id)).toEqual(["c-2"]);
+    expect(afterHide.shouldPersistToRemote).toBe(false);
+
+    // KP deletes c-2 -> get_room_clue_wall returns empty list for players.
+    const afterDelete = reconcileRoomCluesWithRemote({
+      localClues: [remainingClue],
+      remoteClues: [],
+      isKP: false,
+    });
+    expect(afterDelete.clues).toEqual([]);
+    expect(afterDelete.shouldPersistToRemote).toBe(false);
+  });
+
+  it("keeps merge-and-persist behavior for keepers with unsynced local clues", () => {
+    const localOnly = makeClue("c-local", "2026-06-15T10:05:00.000Z");
+    const remoteClue = makeClue("c-remote", "2026-06-15T10:01:00.000Z");
+
+    const reconciled = reconcileRoomCluesWithRemote({
+      localClues: [localOnly],
+      remoteClues: [remoteClue],
+      isKP: true,
+    });
+
+    expect(reconciled.clues.map((item) => item.id)).toEqual([
+      "c-local",
+      "c-remote",
+    ]);
+    expect(reconciled.shouldPersistToRemote).toBe(true);
   });
 });

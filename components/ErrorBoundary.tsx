@@ -1,5 +1,6 @@
 import React from "react";
 import { AlertTriangle, RefreshCw } from "lucide-react";
+import { isChunkLoadError } from "../utils/lazyWithRetry";
 
 interface ErrorBoundaryProps {
   children: React.ReactNode;
@@ -11,6 +12,7 @@ interface ErrorBoundaryProps {
 interface ErrorBoundaryState {
   hasError: boolean;
   errorMessage: string;
+  isChunkError: boolean;
 }
 
 export class ErrorBoundary extends React.Component<
@@ -19,12 +21,14 @@ export class ErrorBoundary extends React.Component<
 > {
   constructor(props: ErrorBoundaryProps) {
     super(props);
-    this.state = { hasError: false, errorMessage: "" };
+    this.state = { hasError: false, errorMessage: "", isChunkError: false };
   }
 
   static getDerivedStateFromError(error: unknown): ErrorBoundaryState {
-    const message =
-      error instanceof Error
+    const chunkError = isChunkLoadError(error);
+    const message = chunkError
+      ? "站点已发布新版本或网络波动导致模块资源加载失败，请刷新页面获取最新资源。"
+      : error instanceof Error
         ? error.message
         : typeof error === "string"
           ? error
@@ -32,6 +36,7 @@ export class ErrorBoundary extends React.Component<
     return {
       hasError: true,
       errorMessage: message,
+      isChunkError: chunkError,
     };
   }
 
@@ -44,7 +49,7 @@ export class ErrorBoundary extends React.Component<
   }
 
   private handleReset = () => {
-    this.setState({ hasError: false, errorMessage: "" });
+    this.setState({ hasError: false, errorMessage: "", isChunkError: false });
     this.props.onReset?.();
   };
 
@@ -53,9 +58,11 @@ export class ErrorBoundary extends React.Component<
       return this.props.children;
     }
 
-    const title = this.props.scopeName
-      ? `${this.props.scopeName} 暂时出现异常`
-      : "页面渲染出现异常";
+    const title = this.state.isChunkError
+      ? "检测到应用版本已更新"
+      : this.props.scopeName
+        ? `${this.props.scopeName} 暂时出现异常`
+        : "页面渲染出现异常";
 
     return (
       <div
@@ -76,22 +83,35 @@ export class ErrorBoundary extends React.Component<
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={this.handleReset}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-dicecho-primary px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-dicecho-primary-strong"
-          >
-            <RefreshCw size={14} />
-            重试恢复
-          </button>
-          {!this.props.compact && (
+          {this.state.isChunkError ? (
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-dicecho-border/60 bg-dicecho-card px-3.5 py-2 text-xs font-medium text-slate-200 transition-colors hover:bg-dicecho-raised"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-dicecho-primary px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-dicecho-primary-strong"
             >
-              刷新页面
+              <RefreshCw size={14} />
+              立即刷新页面
             </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={this.handleReset}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-dicecho-primary px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-dicecho-primary-strong"
+              >
+                <RefreshCw size={14} />
+                重试恢复
+              </button>
+              {!this.props.compact && (
+                <button
+                  type="button"
+                  onClick={() => window.location.reload()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-dicecho-border/60 bg-dicecho-card px-3.5 py-2 text-xs font-medium text-slate-200 transition-colors hover:bg-dicecho-raised"
+                >
+                  刷新页面
+                </button>
+              )}
+            </>
           )}
         </div>
       </div>

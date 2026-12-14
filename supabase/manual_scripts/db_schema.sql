@@ -1,3 +1,14 @@
+-- ============================================================================
+-- [DEPRECATED / DO NOT RUN IN PRODUCTION]
+-- This historical bootstrap script executes DROP TABLE ... CASCADE and creates
+-- obsolete permissive RLS policies. All schema changes are managed exclusively
+-- via supabase/migrations/ (`supabase db push`).
+-- ============================================================================
+DO $$
+BEGIN
+  RAISE EXCEPTION '[DEPRECATED / DO NOT RUN IN PRODUCTION] db_schema.sql is blocked to prevent accidental data loss and RLS downgrade. Use supabase/migrations/ instead.';
+END $$;
+
 -- ========================================================= 
 -- 1. 清理旧表及函数 
 -- ========================================================= 

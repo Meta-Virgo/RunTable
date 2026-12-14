@@ -2,7 +2,7 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$Message,
 
-    [switch]$SkipBuild
+    [switch]$StageAll
 )
 
 $ErrorActionPreference = "Stop"
@@ -45,20 +45,26 @@ if ($local -ne $remote) {
     }
 }
 
-if (!$SkipBuild) {
-    Write-Host "Running production build..."
-    Invoke-Checked { npm run build }
+if ($StageAll) {
+    Write-Host "Staging all changes (-StageAll specified)..."
+    Invoke-Checked { git add -A }
 }
 
-Invoke-Checked { git add -A }
-
-$changes = git status --porcelain
-if (!$changes) {
-    Write-Host "No changes to publish."
-    exit 0
+$staged = git diff --cached --name-only
+if (!$staged) {
+    throw "No staged changes found. Stage your intended files with 'git add <files>' first, or pass -StageAll explicitly."
 }
 
-Write-Host "Committing changes..."
+Write-Host "Running typecheck..."
+Invoke-Checked { npm run typecheck }
+
+Write-Host "Running unit tests..."
+Invoke-Checked { npx vitest run }
+
+Write-Host "Running production build..."
+Invoke-Checked { npm run build }
+
+Write-Host "Committing staged changes..."
 Invoke-Checked { git commit -m $Message }
 
 Write-Host "Pushing to origin/main..."

@@ -21,12 +21,13 @@ class TokenRequestError extends Error {
 
 const DEFAULT_ALLOWED_ORIGINS = [
   "https://trpgtool.monocanto.com",
-  "https://trpgtool.maoyiwei.com",
   "http://localhost:5173",
   "http://127.0.0.1:5173",
   "http://localhost:5174",
   "http://127.0.0.1:5174",
 ];
+
+const TOKEN_TTL_SECONDS = 2 * 60 * 60;
 
 const getAllowedOrigins = () => {
   const configured = (Deno.env.get("APP_ORIGIN") ?? "")
@@ -52,8 +53,25 @@ const buildCorsHeaders = (origin: string | null) => {
   return headers;
 };
 
-const isOriginAllowed = (origin: string | null) =>
-  !origin || getAllowedOrigins().has(origin);
+const isOriginAllowed = (origin: string | null, reqUrl?: string) => {
+  if (origin) {
+    return getAllowedOrigins().has(origin);
+  }
+  if (Deno.env.get("ALLOW_EMPTY_ORIGIN") === "true") {
+    return true;
+  }
+  if (reqUrl) {
+    try {
+      const host = new URL(reqUrl).hostname;
+      if (host === "localhost" || host === "127.0.0.1") {
+        return true;
+      }
+    } catch {
+      return false;
+    }
+  }
+  return false;
+};
 
 const base64UrlEncode = (bytes: Uint8Array) => {
   let binary = "";
@@ -89,8 +107,8 @@ const createLiveKitJwt = async ({
       JSON.stringify({
         iss: apiKey,
         sub: identity,
-        nbf: 0,
-        exp: now + 6 * 60 * 60,
+        nbf: now - 10,
+        exp: now + TOKEN_TTL_SECONDS,
         name: participantName,
         video: {
           roomJoin: true,
@@ -169,11 +187,17 @@ async function generateToken({
 
   const { data: room, error: roomError } = await supabase
     .from("rooms")
-    .select("id, kp_id, type")
+    .select("id, kp_id, type, status")
     .eq("id", roomName)
     .single();
 
-  if (roomError || !room || room.type !== "voice") {
+  if (
+    roomError ||
+    !room ||
+    room.type !== "voice" ||
+    room.status === "archived" ||
+    room.status === "completed"
+  ) {
     throw new TokenRequestError(
       403,
       "voice_room_not_available",
@@ -190,23 +214,28 @@ async function generateToken({
         "Only the keeper can join as KP"
       );
     }
-  } else {
-    const { data: character, error: characterError } = await supabase
-      .from("characters")
-      .select("id, user_id, room_id")
-      .eq("id", characterId)
-      .single();
+  } else if (!isKeeper) {
+    const { data: membership, error: membershipError } = await supabase
+      .from("room_members")
+      .select("room_id, user_id, character_id, status")
+      .eq("room_id", roomName)
+      .eq("user_id", user.id)
+      .eq("status", "active")
+      .maybeSingle();
 
-    if (
-      characterError ||
-      !character ||
-      character.user_id !== user.id ||
-      character.room_id !== roomName
-    ) {
+    if (membershipError || !membership) {
+      throw new TokenRequestError(
+        403,
+        "not_room_member",
+        "User is not an active member of this room"
+      );
+    }
+
+    if (membership.character_id && membership.character_id !== characterId) {
       throw new TokenRequestError(
         403,
         "character_not_in_room",
-        "Character is not in this room"
+        "Character does not match active room membership"
       );
     }
   }
@@ -223,7 +252,7 @@ async function generateToken({
 serve(async (req: Request) => {
   const origin = req.headers.get("origin");
   const corsHeaders = buildCorsHeaders(origin);
-  const allowedOrigin = isOriginAllowed(origin);
+  const allowedOrigin = isOriginAllowed(origin, req.url);
 
   if (req.method === "OPTIONS") {
     return new Response("ok", {

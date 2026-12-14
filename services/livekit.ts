@@ -20,6 +20,7 @@ const VOICE_ERROR_MESSAGES: Record<string, string> = {
   unauthorized: "登录状态已失效，请重新登录后再进入语音房。",
   voice_room_not_available: "当前房间不是语音房，或语音房已不可用。",
   keeper_only: "只有房主可以守秘人身份进入语音房。",
+  not_room_member: "您当前不是该房间的有效成员，请重新加入房间。",
   character_not_in_room: "当前角色不属于这个房间，请重新选择角色。",
   origin_not_allowed: "当前站点来源未被语音接口允许。",
   method_not_allowed: "语音接口请求方式不正确。",

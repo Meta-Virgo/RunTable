@@ -13,6 +13,8 @@ interface GenerateLiveKitTokenOptions {
   env: Record<string, string | undefined>;
 }
 
+const TOKEN_TTL_SECONDS = 2 * 60 * 60;
+
 export class TokenRequestError extends Error {
   constructor(public statusCode: number, message: string) {
     super(message);
@@ -62,11 +64,17 @@ export async function generateLiveKitToken({
 
   const { data: room, error: roomError } = await supabase
     .from("rooms")
-    .select("id, kp_id, type")
+    .select("id, kp_id, type, status")
     .eq("id", roomName)
     .single();
 
-  if (roomError || !room || room.type !== "voice") {
+  if (
+    roomError ||
+    !room ||
+    room.type !== "voice" ||
+    room.status === "archived" ||
+    room.status === "completed"
+  ) {
     throw new TokenRequestError(403, "Voice room not available");
   }
 
@@ -75,26 +83,34 @@ export async function generateLiveKitToken({
     if (!isKeeper) {
       throw new TokenRequestError(403, "Only the keeper can join as KP");
     }
-  } else {
-    const { data: character, error: characterError } = await supabase
-      .from("characters")
-      .select("id, user_id, room_id")
-      .eq("id", characterId)
-      .single();
+  } else if (!isKeeper) {
+    const { data: membership, error: membershipError } = await supabase
+      .from("room_members")
+      .select("room_id, user_id, character_id, status")
+      .eq("room_id", roomName)
+      .eq("user_id", user.id)
+      .eq("status", "active")
+      .maybeSingle();
 
-    if (
-      characterError ||
-      !character ||
-      character.user_id !== user.id ||
-      character.room_id !== roomName
-    ) {
-      throw new TokenRequestError(403, "Character is not in this room");
+    if (membershipError || !membership) {
+      throw new TokenRequestError(
+        403,
+        "User is not an active member of this room"
+      );
+    }
+
+    if (membership.character_id && membership.character_id !== characterId) {
+      throw new TokenRequestError(
+        403,
+        "Character does not match active room membership"
+      );
     }
   }
 
   const token = new AccessToken(apiKey, apiSecret, {
     identity: `${user.id}:${characterId}`,
     name: participantName,
+    ttl: TOKEN_TTL_SECONDS,
   });
   token.addGrant({ roomJoin: true, room: roomName });
 

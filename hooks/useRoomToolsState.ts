@@ -9,8 +9,8 @@ import { supabase } from "../supabase";
 import type { RoomClue } from "../services/clueWall";
 import {
   fetchRoomClueWall,
-  mergeRoomClues,
   parseRemoteClueWallContent,
+  reconcileRoomCluesWithRemote,
   upsertRoomClueWall,
 } from "../services/clueWallRepository";
 import type { RoomInvite, RoomSchedule } from "../services/invitations";
@@ -28,7 +28,58 @@ export { nowIso, parseTags, toLocalDateTimeValue };
 export type RoomToolsTab = "clues" | "invite" | "management";
 export type ClueSyncStatus = "connecting" | "synced" | "saving" | "local";
 
-export function useRoomToolsState(roomId: string) {
+interface ClueWallRealtimeChannelLike {
+  on: (
+    type: string,
+    filter: Record<string, unknown>,
+    callback: (payload?: any) => void | Promise<void>
+  ) => ClueWallRealtimeChannelLike;
+  subscribe: () => ClueWallRealtimeChannelLike;
+}
+
+export function subscribeClueWallChannel(input: {
+  roomId: string;
+  isKP: boolean;
+  createChannel: (name: string) => ClueWallRealtimeChannelLike;
+  fetchClues: (
+    roomId: string
+  ) => Promise<{ clues: RoomClue[] | null; error: unknown }>;
+  onRemoteClues: (remoteClues: RoomClue[]) => void;
+}) {
+  let channel = input.createChannel(`clue-wall:${input.roomId}`);
+
+  // Direct clue_walls SELECT RLS is Keeper-only; non-keepers sync exclusively
+  // via broadcast triggers + redacted get_room_clue_wall() RPC fetches.
+  if (input.isKP) {
+    channel = channel.on(
+      "postgres_changes",
+      {
+        event: "*",
+        schema: "public",
+        table: "clue_walls",
+        filter: `room_id=eq.${input.roomId}`,
+      },
+      (payload) => {
+        const row = payload?.new as { content?: unknown } | null;
+        if (!row) return;
+        const incoming = parseRemoteClueWallContent(row.content);
+        input.onRemoteClues(incoming);
+      }
+    );
+  }
+
+  channel = channel
+    .on("broadcast", { event: "clue-wall-updated" }, async () => {
+      const { clues: remoteClues, error } = await input.fetchClues(input.roomId);
+      if (error || !remoteClues) return;
+      input.onRemoteClues(remoteClues);
+    })
+    .subscribe();
+
+  return channel;
+}
+
+export function useRoomToolsState(roomId: string, isKP = false) {
   const [activeTab, setActiveTab] = useState<RoomToolsTab>("clues");
   const [clues, setCluesState] = useState<RoomClue[]>([]);
   const [clueSyncStatus, setClueSyncStatus] =
@@ -57,7 +108,7 @@ export function useRoomToolsState(roomId: string) {
 
   const flushCluesToRemote = useCallback(
     async (targetRoomId: string, nextClues: RoomClue[]) => {
-      if (!remoteAvailableRef.current) return;
+      if (!isKP || !remoteAvailableRef.current) return;
       pendingCluesToPersistRef.current = null;
       setClueSyncStatus("saving");
       try {
@@ -78,12 +129,12 @@ export function useRoomToolsState(roomId: string) {
         setClueSyncStatus("local");
       }
     },
-    []
+    [isKP]
   );
 
   const scheduleRemotePersist = useCallback(
     (nextClues: RoomClue[]) => {
-      if (!remoteAvailableRef.current) return;
+      if (!isKP || !remoteAvailableRef.current) return;
       pendingCluesToPersistRef.current = nextClues;
       setClueSyncStatus("saving");
       if (saveTimerRef.current !== null && typeof window !== "undefined") {
@@ -101,7 +152,7 @@ export function useRoomToolsState(roomId: string) {
         }
       }, 350);
     },
-    [flushCluesToRemote, roomId]
+    [flushCluesToRemote, isKP, roomId]
   );
 
   const setClues = useCallback(
@@ -110,11 +161,13 @@ export function useRoomToolsState(roomId: string) {
         const next =
           typeof updater === "function" ? updater(previous) : updater;
         cluesRef.current = next;
-        scheduleRemotePersist(next);
+        if (isKP) {
+          scheduleRemotePersist(next);
+        }
         return next;
       });
     },
-    [scheduleRemotePersist]
+    [isKP, scheduleRemotePersist]
   );
 
   // 1. Hydrate localStorage immediately, then reconcile with Supabase clue_walls
@@ -152,13 +205,17 @@ export function useRoomToolsState(roomId: string) {
           return;
         }
 
-        const merged = mergeRoomClues(cluesRef.current.length ? cluesRef.current : localClues, remoteClues);
-        setCluesState(merged);
-        cluesRef.current = merged;
+        const reconciled = reconcileRoomCluesWithRemote({
+          localClues: cluesRef.current.length ? cluesRef.current : localClues,
+          remoteClues,
+          isKP,
+        });
+        setCluesState(reconciled.clues);
+        cluesRef.current = reconciled.clues;
 
-        // If local cache had unsynced clues not yet on server, push merged copy once
-        if (merged.length > remoteClues.length) {
-          await flushCluesToRemote(roomId, merged);
+        // Only Keepers push unsynced local clues back to the server.
+        if (reconciled.shouldPersistToRemote) {
+          await flushCluesToRemote(roomId, reconciled.clues);
         } else if (!cancelled) {
           setClueSyncStatus("synced");
         }
@@ -178,60 +235,47 @@ export function useRoomToolsState(roomId: string) {
         window.clearTimeout(saveTimerRef.current);
         saveTimerRef.current = null;
       }
-      if (pendingCluesToPersistRef.current && remoteAvailableRef.current) {
+      if (isKP && pendingCluesToPersistRef.current && remoteAvailableRef.current) {
         void upsertRoomClueWall(roomId, pendingCluesToPersistRef.current).catch(
           () => undefined
         );
         pendingCluesToPersistRef.current = null;
       }
     };
-  }, [flushCluesToRemote, roomId]);
+  }, [flushCluesToRemote, isKP, roomId]);
 
-  // 2. Realtime subscription to public.clue_walls for live KP <-> Player clue sync
+  // 2. Realtime subscription for live KP <-> Player clue sync
   useEffect(() => {
     if (!roomId || typeof window === "undefined") return;
 
-    const channel = supabase
-      .channel(`clue-wall:${roomId}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "clue_walls",
-          filter: `room_id=eq.${roomId}`,
-        },
-        (payload) => {
-          const row = payload.new as { content?: unknown } | null;
-          if (!row) return;
-          const incoming = parseRemoteClueWallContent(row.content);
-          setCluesState((previous) => {
-            const merged = mergeRoomClues(previous, incoming);
-            cluesRef.current = merged;
-            return merged;
-          });
-          setClueSyncStatus("synced");
-        }
-      )
-      .on("broadcast", { event: "clue-wall-updated" }, async () => {
-        const { clues: remoteClues, error } = await fetchRoomClueWall(roomId);
-        if (error || !remoteClues) return;
+    const channel = subscribeClueWallChannel({
+      roomId,
+      isKP,
+      createChannel: (name) => supabase.channel(name) as unknown as ClueWallRealtimeChannelLike,
+      fetchClues: fetchRoomClueWall,
+      onRemoteClues: (remoteClues) => {
         setCluesState((previous) => {
-          const merged = mergeRoomClues(previous, remoteClues);
-          cluesRef.current = merged;
-          return merged;
+          const reconciled = reconcileRoomCluesWithRemote({
+            localClues: previous,
+            remoteClues,
+            isKP,
+          });
+          cluesRef.current = reconciled.clues;
+          return reconciled.clues;
         });
         setClueSyncStatus("synced");
-      })
-      .subscribe();
+      },
+    });
 
-    channelRef.current = channel;
+    channelRef.current = channel as unknown as ReturnType<typeof supabase.channel>;
 
     return () => {
       channelRef.current = null;
-      void supabase.removeChannel(channel);
+      void supabase.removeChannel(
+        channel as unknown as ReturnType<typeof supabase.channel>
+      );
     };
-  }, [roomId]);
+  }, [isKP, roomId]);
 
   // 3. Always keep localStorage cache in sync as offline/graceful fallback
   useEffect(() => {

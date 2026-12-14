@@ -78,7 +78,7 @@ export const RoomTools: React.FC<RoomToolsProps> = ({
     setStartsAt,
     scheduleNote,
     setScheduleNote,
-  } = useRoomToolsState(roomId);
+  } = useRoomToolsState(roomId, isKP);
 
   const viewerRole = isKP ? "keeper" : "player";
   const visibleClues = listVisibleClues(clues, {

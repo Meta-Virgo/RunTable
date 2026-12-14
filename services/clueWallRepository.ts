@@ -49,6 +49,12 @@ function parseTimestampMs(iso?: string) {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+export function sortRoomCluesByCreatedAtDesc(clues: RoomClue[]): RoomClue[] {
+  return [...clues].sort(
+    (a, b) => parseTimestampMs(b.createdAt) - parseTimestampMs(a.createdAt)
+  );
+}
+
 export function mergeRoomClues(
   localClues: RoomClue[],
   remoteClues: RoomClue[]
@@ -73,9 +79,26 @@ export function mergeRoomClues(
     }
   }
 
-  return Array.from(byId.values()).sort(
-    (a, b) => parseTimestampMs(b.createdAt) - parseTimestampMs(a.createdAt)
-  );
+  return sortRoomCluesByCreatedAtDesc(Array.from(byId.values()));
+}
+
+export function reconcileRoomCluesWithRemote(input: {
+  localClues: RoomClue[];
+  remoteClues: RoomClue[];
+  isKP: boolean;
+}): { clues: RoomClue[]; shouldPersistToRemote: boolean } {
+  if (!input.isKP) {
+    return {
+      clues: sortRoomCluesByCreatedAtDesc(input.remoteClues),
+      shouldPersistToRemote: false,
+    };
+  }
+
+  const merged = mergeRoomClues(input.localClues, input.remoteClues);
+  return {
+    clues: merged,
+    shouldPersistToRemote: merged.length > input.remoteClues.length,
+  };
 }
 
 function isMissingClueWallRpcError(error: unknown) {

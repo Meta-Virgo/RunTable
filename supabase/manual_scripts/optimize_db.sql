@@ -1,3 +1,14 @@
+-- ============================================================================
+-- [DEPRECATED / DO NOT RUN IN PRODUCTION]
+-- Historical index/trigger script superseded by supabase/migrations/
+-- (specifically 20260112000005_security_fixes.sql & 20260616070439_harden_public_api_and_indexes.sql).
+-- Running this script would recreate delete_old_system_messages() without SET search_path.
+-- ============================================================================
+DO $$
+BEGIN
+  RAISE EXCEPTION '[DEPRECATED / DO NOT RUN IN PRODUCTION] optimize_db.sql is blocked to prevent overwriting hardened functions. Use supabase/migrations/ instead.';
+END $$;
+
 -- =========================================================
 -- 数据库性能优化脚本
 -- 解决消息过多后发送失败/超时的问题
