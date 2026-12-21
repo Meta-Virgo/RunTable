@@ -1,3 +1,4 @@
+import { trackCompletion } from "../businessEvent";
 import { supabase } from "../supabase";
 import type { RoomMembership } from "./roomAuthority";
 
@@ -213,6 +214,7 @@ export async function createRoom(input: {
     .single();
 
   if (!result.error || !isMissingCoverImageColumnError(result.error)) {
+    if (!result.error && result.data) trackCompletion();
     return result;
   }
 
@@ -225,7 +227,9 @@ export async function createRoom(input: {
     type: payload.type,
   };
 
-  return supabase.from("rooms").insert(legacyPayload).select().single();
+  const legacy = await supabase.from("rooms").insert(legacyPayload).select().single();
+  if (!legacy.error && legacy.data) trackCompletion();
+  return legacy;
 }
 
 export async function updateRoomDetails(

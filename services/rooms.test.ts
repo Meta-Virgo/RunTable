@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { fetchCurrentRoomMembership, joinRoom, kickRoomMember } from "./rooms";
+import { createRoom, fetchCurrentRoomMembership, joinRoom, kickRoomMember } from "./rooms";
 import { supabase } from "../supabase";
 
 vi.mock("../supabase", () => ({
@@ -10,6 +10,32 @@ vi.mock("../supabase", () => ({
 }));
 
 describe("rooms service", () => {
+  it.each([
+    { legacy: false, success: true },
+    { legacy: true, success: true },
+    { legacy: false, success: false },
+    { legacy: true, success: false },
+  ])("建房统计仅在写入成功时发送一次，兼容旧表结构 $legacy / $success", async ({legacy, success}) => {
+    const events: unknown[] = [];
+    const hostname = "trpgtool.monocanto.com";
+    vi.stubGlobal("window", {
+      location: {hostname},
+      umami: {track: (callback: (ctx: object) => object) =>
+        events.push(callback({website:"site", url:"/private", title:"private", id:"user"}))},
+    });
+    const result = success ? {data:{id:"room"}, error:null} : {data:null, error:{code:"403"}};
+    const single = vi.fn().mockResolvedValue(result);
+    if (legacy) single.mockResolvedValueOnce({data:null, error:{code:"42703"}});
+    vi.mocked(supabase.from).mockReturnValue({insert:()=>({select:()=>({single})})} as any);
+    try {
+      expect(await createRoom({title:"私密标题",description:"私密正文",kpId:"user",hasPassword:true,type:"text"})).toEqual(result);
+      expect(single).toHaveBeenCalledTimes(legacy ? 2 : 1);
+      expect(events).toEqual(success ? [{website:"site",hostname,url:"/",name:"room_created"}] : []);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("fetches the current user's room membership for restore flows", async () => {
     const membership = {
       room_id: "room-1",

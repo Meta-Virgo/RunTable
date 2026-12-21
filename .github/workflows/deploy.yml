@@ -42,7 +42,14 @@ jobs:
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
           VITE_LIVEKIT_URL: ${{ secrets.VITE_LIVEKIT_URL }}
-        run: npm run build
+        run: |
+          : "${VITE_SUPABASE_URL:?Missing VITE_SUPABASE_URL}"
+          : "${VITE_SUPABASE_ANON_KEY:?Missing VITE_SUPABASE_ANON_KEY}"
+          : "${VITE_LIVEKIT_URL:?Missing VITE_LIVEKIT_URL}"
+          npm run build
+
+      - name: Check release files and analytics
+        run: node check-publish.cjs trpgtool room_created
 
       - name: Deploy via rsync over SSH
         env:
